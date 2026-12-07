@@ -1,6 +1,8 @@
 """Agent entry point: finding the voice files, with fallbacks for the optional ones."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from jarvis_agent.__main__ import _parser, voice_files
@@ -166,3 +168,33 @@ def test_check_lets_the_last_word_finish_before_closing():
     check(cfg, build=lambda c: (object(), Voice(), Player()), sleep=lambda s: calls.append(s))
     assert calls[:2] == ["play", "wait"] and calls[-1] == "close"
     assert any(isinstance(c, float) and c >= 0.3 for c in calls[2:-1])
+
+
+def test_tunnel_runs_with_the_agent_and_stops_on_exit(tmp_path, monkeypatch):
+    import jarvis_agent.__main__ as m
+
+    cfg = tmp_path / "agent.toml"
+    cfg.write_text('[link]\nurl = "ws://127.0.0.1:9/ws/device"\n\n[tunnel]\nhost = "10.0.0.1"\n')
+    key = tmp_path / "agent.secrets.toml"
+    key.write_text('key = "abcdefghijklmnopqrstuvwxyz"\n')
+    seen = []
+
+    class FakeTunnel:
+        def __init__(self, settings):
+            seen.append(("made", settings.host))
+
+        async def run(self):
+            seen.append("run")
+            await asyncio.Event().wait()
+
+        async def stop(self):
+            seen.append("stop")
+
+    def boom(c):
+        raise OSError("no microphone found")
+
+    monkeypatch.setattr(m, "Tunnel", FakeTunnel)
+    monkeypatch.setattr(m, "build_voice", boom)
+    rc = m.main(["--config", str(cfg), "--secrets", str(key), "--log-file", str(tmp_path / "a.log")])
+    assert rc == 1
+    assert seen == [("made", "10.0.0.1"), "run", "stop"]

@@ -1,4 +1,4 @@
-"""Agent config: agent.toml (link, listen) and agent.secrets.toml (device key)."""
+"""Agent config: agent.toml (link, tunnel, listen, voice) and agent.secrets.toml (device key)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,6 +15,16 @@ class LinkSettings(BaseModel):
     role: Literal["pc", "lenovo"] = "pc"
 
 
+class TunnelSettings(BaseModel):
+    """The SSH tunnel to the server: the link goes to 127.0.0.1:local_port, ssh carries it."""
+    host: str
+    port: int = 22
+    user: str = "jarvistunnel"
+    key: str = "agent.ssh_key"
+    local_port: int = 18765
+    remote_port: int = 8765
+
+
 class VoiceSettings(BaseModel):
     enabled: bool = True
     models_dir: str = "agent/models"
@@ -23,6 +33,7 @@ class VoiceSettings(BaseModel):
 
 class AgentConfig(BaseModel):
     link: LinkSettings
+    tunnel: TunnelSettings | None = None
     listen: ListenSettings = Field(default_factory=ListenSettings)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
 

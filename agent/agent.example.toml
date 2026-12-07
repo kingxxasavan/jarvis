@@ -1,7 +1,13 @@
 [link]
-url = "wss://your-domain/ws/device"
+url = "ws://127.0.0.1:18765/ws/device"  # the tunnel's local end
 device_id = "pc"
 role = "pc"
+
+[tunnel]  # SSH to the server; install-pc.ps1 fills this in
+host = "your-server-ip"
+port = 22
+user = "jarvistunnel"
+key = "agent.ssh_key"
 
 [listen]
 barge_in_ms = 250

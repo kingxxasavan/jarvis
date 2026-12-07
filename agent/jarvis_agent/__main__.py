@@ -1,5 +1,7 @@
 """Entry point: python -m jarvis_agent --role pc [--config agent.toml] [--secrets agent.secrets.toml].
 
+With a [tunnel] in agent.toml the agent keeps an SSH tunnel to the server open and links through it.
+
 --no-voice runs only the link (prints what the core sends). --latency N measures the time from
 the end of his speech to Jarvis's first sound over N requests, then prints the median.
 Install helpers: --fetch-models downloads the wake word models, --check loads every voice model
@@ -19,6 +21,7 @@ from pathlib import Path
 
 from jarvis_agent.config import AgentConfig, load_agent_config, load_agent_key
 from jarvis_agent.link import Link
+from jarvis_agent.tunnel import Tunnel
 from jarvis_shared.config import ConfigError
 
 log = logging.getLogger("jarvis_agent")
@@ -169,6 +172,8 @@ async def _amain(args: argparse.Namespace) -> None:
         if voice_loop is not None:
             voice_loop.notice(text)
 
+    tunnel = Tunnel(cfg.tunnel) if cfg.tunnel else None
+    tunnel_task = asyncio.create_task(tunnel.run()) if tunnel else None
     link = Link(cfg.link.url, cfg.link.device_id, role, key.get_secret_value(), on_notice)
     link_task = asyncio.create_task(link.run())
     mic = None
@@ -201,6 +206,10 @@ async def _amain(args: argparse.Namespace) -> None:
             mic.close()
         await link.stop()
         await link_task
+        if tunnel is not None:
+            await tunnel.stop()
+            tunnel_task.cancel()  # it may be in a restart wait
+            await asyncio.gather(tunnel_task, return_exceptions=True)
 
 
 def main(argv: list[str] | None = None) -> int:
