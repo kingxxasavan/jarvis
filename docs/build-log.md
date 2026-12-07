@@ -196,3 +196,36 @@ Final review: self-review (no subagent: this session spawns agents only when Sav
 Final: minor (deferred): running server/install.sh from /opt/jarvis itself with no pack prints an scp target (/opt/jarvis/memory/) his user can't write to; the README says to run it from the clone.
 Final: minor (deferred): Ctrl+D at the "Press Enter" or domain prompt ends the installer without a friendly line (set -e on read's EOF).
 Final: minor (deferred): the terminal QR is drawn for a dark terminal; on a light one it may not scan and he types the printed seed instead.
+
+## SSH link, 2026-12-07 night (plan docs/superpowers/plans/2026-12-07-ssh-link.md)
+
+Savan: "make it simpler": no website, domain, HTTPS or 2-step; his machines come in over SSH; the memory pack step never waits.
+
+# SDD ledger — plan: /home/user/jarvis/docs/superpowers/plans/2026-12-07-ssh-link.md
+Spec: docs/superpowers/specs/2026-12-07-ssh-link-design.md (approved: "Yes"). Executor: inline. Baseline: 337 passed.
+Pre-flight: T1 web switch -> T2 setup_cli reads settings.server.web: consistent. T2 pair --quiet -> T3 add-device.sh: consistent. T3 add-device stdin protocol (pubkey line, then base64 tar.gz) -> T5 ps1 writes it: consistent. T4 TunnelSettings fields -> T5 ps1 writes [tunnel]: consistent.
+Ruling: built straight after his "Yes" with no separate plan review — he is at the server waiting — cost: a plan detail he would change shows up in the final message.
+Task 1: complete (commits 01b8305..2912363, tests: uv run pytest -m "not hardware" -q → 339 passed)
+Task 2: complete (commits 2912363..0c75f62, tests: uv run pytest -m "not hardware" -q → 343 passed)
+Task 3: Ruling: the pubkey check is clean_pubkey (prints the key without its comment) instead of the plan's valid_pubkey — the cleaned key is what goes in the line — cost: none.
+Task 3: complete (commits 0c75f62..ae23393, tests: uv run pytest -m "not hardware" -q → 345 passed; end to end install from a fresh copy: only the two key prompts, /setup 404, no token)
+Task 3: Ruling: real sshd test found "account is locked" for jarvistunnel (useradd leaves "!", sshd refuses locked users when UsePAM is off), so add-device.sh runs usermod -p '*' every time — test_add_device_flow asserts it — cost: none, the account still has no password.
+Task 3: Ruling: the key line gets permitlisten="127.0.0.1:1" (port 1 can't be bound by that user) so -R opens nothing; permitlisten="none" makes sshd ignore the whole key, checked on OpenSSH 9.6 — cost if wrong: an sshd older than 7.8 (Ubuntu 18.04) refuses the key line.
+Task 3: real sshd e2e (OpenSSH 9.6, port 2222): add-device over ssh prints only the 43 char key, pack received (174 facts), rerun keeps one line and the pack; tunnel key: -L to 8765 reaches /health, -L to 22 "administratively prohibited", -R refused, shell gets nologin.
+Task 4: Ruling: __main__ cancels the tunnel task after stop() — stop() can land during a 30 s restart wait — cost: none.
+Task 4: Ruling: added test_cancel_kills_the_child_too and test_default_spawn_pipes_stderr_only beyond the brief — the real spawn and cancel paths had no test — cost: none.
+Task 4: real e2e: agent --no-voice with [tunnel] to the container sshd got hello_ack ok:true through 127.0.0.1:18765 (first link try refused while ssh came up, then fine).
+Task 4: complete (commits aac4d0d..e84263a, tests: uv run pytest -m 'not hardware' -q → 355 passed, 2 deselected in 16.44s)
+Task 5: Ruling: ssh.exe, ssh-keygen.exe and tar.exe are found with Get-Command first (clear message if Windows' OpenSSH client is missing); the keygen test checks Start-Process -FilePath $KeygenExe — cost: none.
+Task 5: Ruling: the PC installer ends a leftover tunnel ssh (command line has 127.0.0.1:18765:) before uv sync — Stop-ScheduledTask ends pythonw but not its ssh child, which would hold the port — cost: none.
+Task 5: Ruling: a non-root setup login runs add-device.sh with sudo -n — sudo can't ask a password while stdin carries the key and pack — cost: a sudo user with a password gets a clear failure and is told to use root.
+Task 5: Ruling: an agent.toml without [tunnel] (the old domain config) counts as not linked, so a rerun links over SSH — cost: none.
+Task 5: Ruling: the memory pack step is wrapped in try/catch (bad zip, no tar.exe: skipped, never stops the install), and the server extracts with --warning=no-unknown-keyword so a Windows tar.exe pax pack unpacks quietly (test_unpack_pack_from_windows_tar_is_quiet) — cost: none.
+Task 5: note: no PowerShell parse check (running a downloaded pwsh here was refused); install-pc.ps1 is checked as text only and untested on Windows.
+Task 5: complete (commits e84263a..20e5f7f, tests: uv run pytest -m 'not hardware' -q → 360 passed, 2 deselected in 15.62s)
+Final review: self-review (no subagent: Savan didn't ask for one), against the Review Focus: 1 put_key twice (test + real sshd), 2 pubkey with \r (test), 3 pack paths outside memory-pack (test), 4 ssh missing or failing (tests), 5 web off after web on (test); core listens on 127.0.0.1 only.
+Final: fixed sshd AllowUsers/AllowGroups without jarvistunnel gave only "Permission denied" in the agent log; add-device.sh now warns — test_add_device_warns_when_sshd_only_lets_some_users_in RED→GREEN, suite 361/361.
+Final: minor (deferred): core/__main__.py comment still says "only Caddy on this host" (tunnel connections also come from 127.0.0.1; proxy headers only matter to the web login, which is off).
+Final: minor (deferred): if the agent is killed outright (Task Manager, crash) its ssh child keeps port 18765 until it dies; the link still works through it and the new tunnel retries every 30 s. The PC installer ends it.
+Final: minor (deferred): AllowGroups set and jarvistunnel in AllowUsers: no warning, though AllowGroups still refuses it.
+Final: minor (deferred): the PC installer's address question takes IPv4 or a hostname, not an IPv6 address.
