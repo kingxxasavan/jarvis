@@ -45,3 +45,27 @@ def test_list_two_and_one():
 def test_no_special_chars():
     out = to_speech("**Done.** Saved to `C:\\x\\y.md` and ./run.sh # ok")
     assert not set(out) & set("/\\`*#")
+
+
+def test_punctuation_only_list_item_does_not_crash():
+    assert to_speech("- ...") == ""
+
+
+def test_money_with_scale_word():
+    assert to_speech("It is $2.5 million.") == "It is two point five million dollars."
+
+
+def test_money_keeps_trailing_comma():
+    assert to_speech("It costs $12, sir.") == "It costs twelve dollars, sir."
+
+
+def test_comma_separated_digits_stay_separate():
+    assert to_speech("1,2,3") == "one,two,three"
+
+
+def test_thousands_separator():
+    assert to_speech("1,200 items") == "one thousand, two hundred items"
+
+
+def test_percent():
+    assert to_speech("50% done") == "fifty percent done"

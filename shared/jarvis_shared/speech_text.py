@@ -8,11 +8,12 @@ _URL = re.compile(r"https?://[^\s)\]]*[^\s.,;:!?)\]]")
 _PATH = re.compile(
     r"(?:\b(?:to|in)\s+)?(?<![^\s(])(?:[A-Za-z]:\\[^\s]*[^\s.,;:!?]|~?\.{0,2}/[^\s]*[^\s.,;:!?])"
 )
-_MONEY = re.compile(r"\$(\d[\d,]*)(?:\.(\d{2}))?")
+_AMOUNT = r"\d{1,3}(?:,\d{3})+|\d+"
+_MONEY = re.compile(rf"\$({_AMOUNT})(?:\.(\d+))?(?:\s+(thousand|million|billion|trillion)\b)?")
 _TIME = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 _ORDINAL = re.compile(r"\b(\d+)(?:st|nd|rd|th)\b")
 _DECIMAL = re.compile(r"\b(\d+)\.(\d+)\b")
-_INTEGER = re.compile(r"\b\d[\d,]*\b")
+_INTEGER = re.compile(rf"\b(?:{_AMOUNT})\b")
 
 
 def _words(n: int) -> str:
@@ -45,7 +46,9 @@ def _lists_to_sentences(text: str) -> str:
     for line in text.split("\n"):
         m = _LIST_ITEM.match(line)
         if m:
-            items.append(m.group(1).rstrip(".;,"))
+            item = m.group(1).rstrip(".;,").strip()
+            if item:
+                items.append(item)
         else:
             flush()
             out.append(line)
@@ -55,13 +58,22 @@ def _lists_to_sentences(text: str) -> str:
 
 def _money(m: re.Match) -> str:
     dollars = int(m.group(1).replace(",", ""))
-    cents = int(m.group(2)) if m.group(2) else 0
+    frac, scale = m.group(2), m.group(3)
+    if scale or (frac and len(frac) != 2):
+        number = _decimal_words(dollars, frac) if frac else _words(dollars)
+        return f"{number} {scale + ' ' if scale else ''}dollars"
+    cents = int(frac) if frac else 0
     parts = []
     if dollars or not cents:
         parts.append(f"{_words(dollars)} {'dollar' if dollars == 1 else 'dollars'}")
     if cents:
         parts.append(f"{_words(cents)} {'cent' if cents == 1 else 'cents'}")
     return " and ".join(parts)
+
+
+def _decimal_words(whole: int, frac: str) -> str:
+    digits = " ".join(_words(int(d)) for d in frac)
+    return f"{_words(whole)} point {digits}"
 
 
 def _time(m: re.Match) -> str:
@@ -74,12 +86,12 @@ def _time(m: re.Match) -> str:
 
 
 def _decimal(m: re.Match) -> str:
-    digits = " ".join(_words(int(d)) for d in m.group(2))
-    return f"{_words(int(m.group(1)))} point {digits}"
+    return _decimal_words(int(m.group(1)), m.group(2))
 
 
 def to_speech(text: str) -> str:
     text = _strip_markdown(text)
+    text = text.replace("%", " percent")
     text = _URL.sub("the link", text)
     text = _PATH.sub("", text)
     text = _lists_to_sentences(text)

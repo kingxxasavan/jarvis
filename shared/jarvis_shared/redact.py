@@ -14,7 +14,10 @@ _KEYS = re.compile(
     r"|\bghp_[A-Za-z0-9]+"
     r"|(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{32,}"
 )
-_PASSWORD = re.compile(r"(\b(?:password|pass|pwd)\s*(?::|\bis\b)\s*)\S+", re.IGNORECASE)
+_PASSWORD = re.compile(
+    r"""(\b(?:password|pass|pwd)\s*(?::|\bis\b\s*:?)\s*)(?:"[^"]*"|'[^']*'|\S+)""",
+    re.IGNORECASE,
+)
 
 
 def redact(text: str) -> str:

@@ -36,3 +36,11 @@ def test_keeps_money():
 
 def test_keeps_call_time():
     assert redact("call me at 3:30") == "call me at 3:30"
+
+
+def test_redacts_password_is_colon():
+    assert redact("password is: hunter2") == "password is: [redacted]"
+
+
+def test_redacts_quoted_multiword_password():
+    assert redact('password is "my secret phrase"') == "password is [redacted]"
