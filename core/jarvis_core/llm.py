@@ -183,7 +183,7 @@ class Gateway:
         return resp
 
     def _give_up(self, errors: list[str]) -> LLMUnavailable:
-        self.notices.post(SPOKEN_UNAVAILABLE, "error", speak=True)
+        self.notices.post(SPOKEN_UNAVAILABLE, "error", speak=False)  # the turn speaks it
         return LLMUnavailable(redact("no model answered: " + "; ".join(errors)))
 
     async def _first_success[T](

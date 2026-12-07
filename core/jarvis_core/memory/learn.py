@@ -65,7 +65,9 @@ def remember_text(store: MemoryStore, text: str) -> Fact:
         to_confirm=False, origin="owner",
     )
     store.upsert_fact(fact)
-    return store.get_fact(fact.id) or fact
+    saved = store.get_fact(fact.id) or fact
+    store.add_episode("memory_change", json.dumps(asdict(FactChange("add", saved.id, saved.text))))
+    return saved
 
 
 def _parse(raw: str) -> dict:

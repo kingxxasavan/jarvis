@@ -104,7 +104,7 @@ def to_speech(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-_ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "e.g", "i.e"}
+_ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "e.g", "i.e", "a.m", "p.m"}
 _BOUNDARY = re.compile(r"[.!?]+[\"')\]]*\s+")
 
 
@@ -116,9 +116,9 @@ def split_sentences(text: str) -> list[str]:
     for m in _BOUNDARY.finditer(text):
         end = m.end()
         before = text[start : m.start() + 1]
-        if m.group().lstrip().startswith(".") and not m.group().startswith(".."):
-            last = before.rstrip(".").rsplit(None, 1)[-1].lower() if before.rstrip(".") else ""
-            if last in _ABBREVIATIONS:
+        if m.group().startswith(".") and not m.group().startswith(".."):
+            words = before.rstrip(".").split()
+            if words and words[-1].lower() in _ABBREVIATIONS:
                 continue
         sentences.append(text[start:end].strip())
         start = end

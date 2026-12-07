@@ -1,4 +1,4 @@
-from jarvis_shared.speech_text import to_speech
+from jarvis_shared.speech_text import split_sentences, to_speech
 
 
 def test_money():
@@ -71,9 +71,6 @@ def test_percent():
     assert to_speech("50% done") == "fifty percent done"
 
 
-from jarvis_shared.speech_text import split_sentences  # noqa: E402
-
-
 def test_split_basic():
     assert split_sentences("Right away. Anything else, sir? Splendid!") == [
         "Right away.", "Anything else, sir?", "Splendid!"]
@@ -91,3 +88,12 @@ def test_split_keeps_decimals_and_trailing():
 
 def test_split_empty():
     assert split_sentences("  ") == []
+
+
+def test_split_odd_start_does_not_crash():
+    assert split_sentences("  . Odd start") == [".", "Odd start"]
+
+
+def test_split_keeps_am_pm():
+    assert split_sentences("Portraits are at 10 a.m. on Friday. Bring a hoodie.") == [
+        "Portraits are at 10 a.m. on Friday.", "Bring a hoodie."]

@@ -178,3 +178,10 @@ def test_upsert_thread_safe(store):
 
 def test_factchange_dataclass():
     assert FactChange("add", "i", "t").reason is None
+
+
+def test_remember_text_logged_for_what_learned(store):
+    f = remember_text(store, "Portraits are at ten")
+    since = datetime.now(UTC) - timedelta(minutes=1)
+    got = what_learned(store, since)
+    assert [(c.kind, c.fact_id, c.text) for c in got] == [("add", f.id, f.text)]

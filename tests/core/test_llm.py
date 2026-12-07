@@ -97,7 +97,7 @@ async def test_all_fail_raises_spoken():
         await gw.chat("fast", [])
     assert ei.value.spoken == "My brain isn't answering right now, sir."
     n = board.recent()[0]
-    assert n.level == "error" and n.speak and n.text == ei.value.spoken
+    assert n.level == "error" and not n.speak and n.text == ei.value.spoken
     assert KEY not in str(ei.value)
 
 

@@ -113,8 +113,9 @@ async def test_system_prompt_and_private_gating(store):
     system = gw.fast_calls[0][0]["content"]
     assert system.startswith(PERSONA.read_text(encoding="utf-8")[:40])
     assert "Savan" in system and "Deval" in system
+    people = [ln for ln in system.split(chr(10)) if ln.startswith("People:")][0]
+    assert "Chetnaben" in people and "Parneel" not in people
     assert "Now: Sunday, 6 December, 3:05 pm" in system
-    assert "parneel" not in system.lower()
     assert "$2,000" not in system
     await collect(brain, "How much money do I owe Deval?")
     assert "$2,000" in gw.fast_calls[1][0]["content"]
@@ -143,7 +144,7 @@ async def test_tool_exception_continues(store):
     assert json.loads(tool["content"]) == {"error": "it broke"}
 
 
-async def test_session_keeps_20_and_learning_starts(store):
+async def test_session_keeps_20(store):
     gw, reg, brain = make(store, [reply("Ok.")] * 25)
     s = Session()
     for i in range(25):
@@ -151,7 +152,96 @@ async def test_session_keeps_20_and_learning_starts(store):
     msgs = s.messages()
     assert len(msgs) == 40 and msgs[0]["content"] == "message 5"
     await asyncio.gather(*list(brain._tasks))
+
+
+class BlockingLearnGateway(FakeGateway):
+    def __init__(self, script):
+        super().__init__(script)
+        self.release = asyncio.Event()
+        self.learn_messages = None
+
+    async def chat(self, chain, messages, tools=None):
+        if tools is None:
+            self.learn_messages = messages
+            await self.release.wait()
+            return reply(EMPTY_LEARN)
+        return await super().chat(chain, messages, tools)
+
+
+def make_with(store, gw):
+    reg = ToolRegistry()
+    register_core_tools(reg, store, gw, now=lambda: NOW)
+    return reg, Brain(gw, store, reg, PERSONA, now=lambda: NOW)
+
+
+async def test_learning_runs_in_background(store):
+    gw = BlockingLearnGateway([reply("Splendid, sir.")])
+    reg, brain = make_with(store, gw)
+    out = await collect(brain, "I usually nap until nine on Fridays")
+    assert out == ["Splendid, sir."]
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert len(brain._tasks) == 1 and gw.learn_messages is not None
+    gw.release.set()
+    await asyncio.gather(*list(brain._tasks))
+    user = gw.learn_messages[-1]["content"]
+    assert "I usually nap until nine on Fridays" in user and "Splendid, sir." in user
+    await asyncio.sleep(0)
     assert brain._tasks == set()
+
+
+async def test_numbered_list_spoken_as_one_sentence(store):
+    text = "Three things today:\n1. Physics homework.\n2. Call Deval.\n3. Gym at 5 pm."
+    gw, reg, brain = make(store, [reply(text)])
+    out = await collect(brain, "what is on today")
+    assert len(out) == 1 and "Physics homework" in out[0] and "Call Deval" in out[0]
+    assert not any(c.lower() in ("one.", "two.", "three.") for c in out)
+
+
+async def test_empty_reply_is_not_silence(store):
+    gw, reg, brain = make(store, [reply("   ")])
+    s = Session()
+    assert await collect(brain, "hello there my friend", s) == ["I couldn't finish that one, sir."]
+    assert s.messages() == [] and brain._tasks == set()
+
+
+async def test_interrupted_reply_still_recorded(store):
+    gw = BlockingLearnGateway([reply("First sentence. Second sentence. Third one.")])
+    reg, brain = make_with(store, gw)
+    s = Session()
+    agen = brain.respond("tell me something good today", s, device="pc")
+    assert await agen.__anext__() == "First sentence."
+    await agen.aclose()
+    assert len(s.messages()) == 2 and len(brain._tasks) == 1
+    gw.release.set()
+    await asyncio.gather(*list(brain._tasks))
+
+
+async def test_explicit_remember_saved_without_tool(store):
+    gw, reg, brain = make(store, [reply("Noted, sir.")])
+    out = await collect(brain, "Jarvis, remember that portraits are at ten")
+    assert out == ["Noted, sir."]
+    sys_prompt = gw.fast_calls[0][0]["content"]
+    assert "Already saved to memory: portraits are at ten" in sys_prompt
+    hits = [f for f in store.facts(include_private=True) if f.text == "portraits are at ten"]
+    assert len(hits) == 1 and hits[0].origin == "owner"
+
+
+async def test_unexpected_error_spoken_once(store, monkeypatch):
+    gw, reg, brain = make(store, [reply("never")])
+
+    async def bad(*a, **k):
+        raise KeyError("sk-abcdefghijklmnopqrstuvwxyz123456 boom")
+
+    monkeypatch.setattr("jarvis_core.brain.retrieve", bad)
+    s = Session()
+    assert await collect(brain, "hello", s) == ["Something went wrong on my end, sir."]
+    assert s.messages() == [] and brain._tasks == set()
+
+
+def test_missing_persona_raises_at_construction(store, tmp_path):
+    with pytest.raises(FileNotFoundError):
+        Brain(FakeGateway([]), store, ToolRegistry(), tmp_path / "nope.md")
 
 
 async def test_registry_rules():
@@ -180,4 +270,4 @@ async def test_core_tools(store):
     assert await reg.call("remember", {"text": "Savan likes oolong tea"}) == {"saved": True}
     assert "Savan likes oolong tea" in (await reg.call("recall", {"query": "oolong"}))["facts"]
     changes = await reg.call("what_have_you_learned", {})
-    assert changes == {"changes": []}
+    assert [c["text"] for c in changes["changes"]] == ["Savan likes oolong tea"]
