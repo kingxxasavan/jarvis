@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
-from jarvis_shared.config import ConfigError, ListenSettings, _read_toml
+from jarvis_shared.config import ConfigError, ListenSettings, read_toml
 
 
 class LinkSettings(BaseModel):
@@ -21,7 +21,7 @@ class AgentConfig(BaseModel):
 
 
 def load_agent_config(path: Path) -> AgentConfig:
-    data = _read_toml(Path(path), "agent config")
+    data = read_toml(Path(path), "agent config")
     try:
         return AgentConfig.model_validate(data)
     except ValidationError as exc:
@@ -31,7 +31,7 @@ def load_agent_config(path: Path) -> AgentConfig:
 
 
 def load_agent_key(path: Path) -> SecretStr:
-    data = _read_toml(Path(path), "agent secrets")
+    data = read_toml(Path(path), "agent secrets")
     key = data.get("key")
     if not isinstance(key, str) or not key:
         raise ConfigError(

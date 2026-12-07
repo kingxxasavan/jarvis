@@ -70,3 +70,10 @@ def test_invalid_role_does_not_leak_key():
         parse(raw)
     assert "SECRET-KEY-VALUE" not in str(ei.value)
     assert "toaster" not in str(ei.value)
+
+
+def test_device_key_never_in_repr():
+    hello = DeviceHello(device_id="pc", role="pc", key="super-secret-device-key")
+    assert "super-secret-device-key" not in repr(hello)
+    assert "super-secret-device-key" not in str(hello)
+    assert parse(dump(hello)) == hello  # still sent on the wire

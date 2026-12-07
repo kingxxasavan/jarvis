@@ -24,9 +24,14 @@ REFUSED = "The server refused my key, sir. Run the installer again."
 
 
 class FakeCore:
-    def __init__(self, *, voice_active: bool = True, refuse: bool = False) -> None:
+    def __init__(
+        self, *, voice_active: bool = True, refuse: bool = False,
+        silent: bool = False, kick_code: int | None = None,
+    ) -> None:
         self.voice_active = voice_active
         self.refuse = refuse
+        self.silent = silent  # never answers the hello
+        self.kick_code = kick_code  # closes right after the ack with this code
         self.port = 0
         self.connections = 0
         self.hellos: list[DeviceHello] = []
@@ -63,7 +68,13 @@ class FakeCore:
         if self.refuse:
             await ws.close(4401, "bad key")
             return
+        if self.silent:
+            await ws.wait_closed()
+            return
         await ws.send(dump(HelloAck(ok=True, voice_active=self.voice_active)))
+        if self.kick_code is not None:
+            await ws.close(self.kick_code, "replaced")
+            return
         self._ws = ws
         async for raw in ws:
             self.received.append(parse(raw))
@@ -196,11 +207,10 @@ async def test_backoff_sequence_and_reset(core, ft):
         assert ft.sleeps[:6] == [1, 2, 5, 10, 30, 30]
         core.down = False
         await until(lambda: link.connected)
-        await core.go_down()
-        await until(lambda: not link.connected)
         n = len(ft.sleeps)
-        await until(lambda: len(ft.sleeps) > n)
-        assert ft.sleeps[n] == 1  # reset after a successful ack
+        await core.go_down()
+        await until(lambda: len(ft.sleeps) >= n + 2)
+        assert ft.sleeps[n:n + 2] == [1, 2]  # reset after a successful ack
 
 
 async def test_refused_key_notice_once_and_60s_retry(ft):
@@ -257,3 +267,37 @@ async def test_short_blip_produces_no_notices(core, ft):
         await until(lambda: core.connections == 2 and link.connected)
         assert ft.now < 10
         assert notices == []
+
+
+async def test_no_hello_ack_times_out_and_retries(ft):
+    core = FakeCore(silent=True)
+    await core.start()
+    link = make(core, ft, [], hello_timeout_s=0.2)
+    try:
+        async with running(link):
+            await until(lambda: core.connections >= 2)
+            assert not link.connected
+            assert ft.sleeps[0] == 1
+    finally:
+        await core.stop()
+
+
+async def test_drop_after_ack_waits_a_second_before_retry(core, ft):
+    link = make(core, ft, [])
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.drop()
+        await until(lambda: core.connections == 2 and link.connected)
+        assert ft.sleeps == [1]
+
+
+async def test_replaced_by_same_id_backs_off_instead_of_fighting(ft):
+    core = FakeCore(kick_code=4409)  # another device with this id took the slot
+    await core.start()
+    link = make(core, ft, [], outage_after_s=1e9)
+    try:
+        async with running(link):
+            await until(lambda: len(ft.sleeps) >= 4)
+            assert ft.sleeps[:4] == [1, 2, 5, 10]
+    finally:
+        await core.stop()

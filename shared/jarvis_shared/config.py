@@ -50,7 +50,7 @@ class Secrets(BaseModel):
     totp_seed: SecretStr | None = None
 
 
-def _read_toml(path: Path, what: str) -> dict:
+def read_toml(path: Path, what: str) -> dict:
     try:
         with open(path, "rb") as f:
             return tomllib.load(f)
@@ -67,7 +67,7 @@ def _read_toml(path: Path, what: str) -> dict:
 
 
 def load_settings(path: Path) -> Settings:
-    data = _read_toml(Path(path), "settings")
+    data = read_toml(Path(path), "settings")
     try:
         return Settings.model_validate(data)
     except ValidationError as exc:
@@ -75,7 +75,7 @@ def load_settings(path: Path) -> Settings:
 
 
 def load_secrets(path: Path) -> Secrets:
-    data = _read_toml(Path(path), "secrets")
+    data = read_toml(Path(path), "secrets")
     # Empty strings in the example file mean "not set".
     data = {k: v for k, v in data.items() if v != ""}
     try:

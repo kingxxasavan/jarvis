@@ -15,7 +15,7 @@ class DeviceHello(BaseModel):
     type: Literal["device_hello"] = "device_hello"
     device_id: str
     role: Literal["pc", "lenovo"]
-    key: str
+    key: str = Field(repr=False)  # the device key never shows in logs or reprs
 
 
 class HelloAck(BaseModel):

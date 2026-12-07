@@ -25,6 +25,7 @@ BACKOFF_S = (1, 2, 5, 10, 30)
 REFUSED_RETRY_S = 60
 HELLO_TIMEOUT_S = 10
 CLOSE_BAD_KEY = 4401
+CLOSE_REPLACED = 4409  # another connection with this device id took the slot
 
 MSG_LOST = "I've lost the server, sir. Still trying."
 MSG_BACK = "Back online."
@@ -47,6 +48,7 @@ class Link:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         outage_after_s: float = 10,
+        hello_timeout_s: float = HELLO_TIMEOUT_S,
     ) -> None:
         self._url = url
         self._device_id = device_id
@@ -56,6 +58,7 @@ class Link:
         self._clock = clock
         self._sleep = sleep
         self._outage_after_s = outage_after_s
+        self._hello_timeout_s = hello_timeout_s
         self.inbox: asyncio.Queue[Message] = asyncio.Queue()
         self.voice_active = False
         self.connected = False
@@ -91,6 +94,7 @@ class Link:
         while not self._stop.is_set():
             refused = False
             self._acked = False
+            self._replaced = False
             try:
                 await self._session()
             except _Refused:
@@ -106,9 +110,10 @@ class Link:
             if self._stop.is_set():
                 break
             self._mark_down()
-            if self._acked:
-                attempt = 0  # was up and then lost: retry straight away
-                continue
+            if self._replaced:
+                log.warning("another device with id %r replaced this link", self._device_id)
+            elif self._acked:
+                attempt = 0  # was up and then lost: start the backoff over
             if refused:
                 delay = REFUSED_RETRY_S
             else:
@@ -119,6 +124,7 @@ class Link:
     # ---- internals --------------------------------------------------
 
     _acked = False
+    _replaced = False
 
     def _mark_down(self) -> None:
         if self._down_since is None:
@@ -174,13 +180,15 @@ class Link:
                 async for raw in ws:
                     self._deliver(raw)
             except ConnectionClosed as exc:
-                if exc.rcvd is not None and exc.rcvd.code == CLOSE_BAD_KEY:
+                code = exc.rcvd.code if exc.rcvd is not None else None
+                if code == CLOSE_BAD_KEY:
                     raise _Refused from None
+                self._replaced = code == CLOSE_REPLACED
                 if not self._acked:
                     raise
 
     async def _handshake(self, ws) -> None:
-        raw = await asyncio.wait_for(ws.recv(), HELLO_TIMEOUT_S)
+        raw = await asyncio.wait_for(ws.recv(), self._hello_timeout_s)
         ack = parse(raw if isinstance(raw, str) else raw.decode("utf-8", "replace"))
         if not isinstance(ack, HelloAck) or not ack.ok:
             raise ProtocolError("hello not acknowledged")
