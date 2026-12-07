@@ -1,4 +1,4 @@
-"""python -m jarvis_core.pair <device_id> <role> [--secrets secrets.toml]"""
+"""python -m jarvis_core.pair <device_id> <role> [--secrets secrets.toml] [--quiet]"""
 from __future__ import annotations
 
 import argparse
@@ -22,8 +22,12 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("device_id")
     ap.add_argument("role", choices=ROLES)
     ap.add_argument("--secrets", default="secrets.toml", type=Path)
+    ap.add_argument("--quiet", action="store_true", help="print only the key (for add-device.sh)")
     args = ap.parse_args(argv)
     key = new_device_key(args.secrets, args.device_id)
+    if args.quiet:
+        print(key)
+        return
     print(f"Device key for {args.device_id} ({args.role}), shown once:")
     print(key)
     print("Paste it into the agent installer when it asks for the device key.")

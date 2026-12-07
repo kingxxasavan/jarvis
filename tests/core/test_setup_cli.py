@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pyotp
 import pytest
-from jarvis_shared.config import load_settings
+from jarvis_shared.config import ServerSettings, load_settings
 
 from jarvis_core import pair
 from jarvis_core.auth import update_secrets_file, verify_password
@@ -67,9 +67,14 @@ def paths(tmp_path):
     return tmp_path / "secrets.toml", token
 
 
-def setup(paths, term, check=ok):
+def settings_with(web: bool):
+    settings = load_settings(ROOT / "settings.toml")
+    return settings.model_copy(update={"server": ServerSettings(web=web)})
+
+
+def setup(paths, term, check=ok, web=True):
     secrets_path, token = paths
-    return run_setup(secrets_path=secrets_path, settings=load_settings(ROOT / "settings.toml"),
+    return run_setup(secrets_path=secrets_path, settings=settings_with(web),
                      setup_token_path=token, io=term.io(), check=check)
 
 
@@ -190,3 +195,36 @@ def test_pair_new_device_key_merges(tmp_path):
     assert data["device_keys"] == {"pc": "P" * 43, "lenovo": key}
     assert data["ollama_api_key"] == "o"
     assert len(key) == 43 and key.replace("-", "").replace("_", "").isalnum()
+
+
+# ---- website off: the PC and Lenovo come in over SSH -------------------------
+
+def test_web_off_asks_only_the_missing_ai_keys(paths):
+    term = Term(secrets=[OLLAMA, NVIDIA])
+    assert setup(paths, term, web=False) == 0
+    data = stored(paths[0])
+    assert data == {"ollama_api_key": OLLAMA, "nvidia_api_key": NVIDIA}
+    assert term.seed is None and len(term.asked) == 2  # no password, no QR, no code
+
+
+def test_web_off_rerun_asks_nothing_when_keys_exist(paths):
+    update_secrets_file(paths[0], {"ollama_api_key": OLLAMA, "nvidia_api_key": NVIDIA})
+    term = Term()
+    assert setup(paths, term, web=False) == 0
+    assert term.asked == []
+
+
+def test_web_off_asks_only_the_one_missing(paths):
+    update_secrets_file(paths[0], {"ollama_api_key": OLLAMA})
+    term = Term(secrets=[NVIDIA])
+    assert setup(paths, term, web=False) == 0
+    assert stored(paths[0])["nvidia_api_key"] == NVIDIA
+    assert len(term.asked) == 1 and "NVIDIA" in term.asked[0]
+
+
+def test_pair_quiet_prints_only_the_key(tmp_path, capsys):
+    path = tmp_path / "secrets.toml"
+    pair.main(["lenovo", "lenovo", "--secrets", str(path), "--quiet"])
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and len(out[0]) == 43
+    assert stored(path)["device_keys"]["lenovo"] == out[0]

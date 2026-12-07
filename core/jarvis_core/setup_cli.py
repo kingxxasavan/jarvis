@@ -1,8 +1,9 @@
 """python -m jarvis_core.setup_cli --secrets P --settings P --setup-token P
 
-The same first-run setup as the /setup page, done in the terminal: the server installer runs it.
-Password and AI keys are typed hidden and go only into secrets.toml. On purpose, two things are shown
-once: the two-step QR code (with its seed) and the device keys for the PC and the Lenovo.
+First-run setup in the terminal; the server installer runs it. With the website off (settings.toml,
+the PC and Lenovo come in over SSH) it only asks the AI keys that are missing. With the website on it is
+the /setup page in text: password, two-step QR code (shown once, with its seed), AI keys, and the device
+keys for the PC and the Lenovo (shown once). Everything typed is hidden and goes only into secrets.toml.
 """
 from __future__ import annotations
 
@@ -69,6 +70,8 @@ def run_setup(*, secrets_path: Path, settings: Settings, setup_token_path: Path,
               devices: tuple[str, ...] = DEVICES) -> int:
     secrets_path = Path(secrets_path)
     current = load_secrets(secrets_path) if secrets_path.exists() else Secrets()
+    if not settings.server.web:
+        return _ai_keys_only(secrets_path, settings, io, check, current)
     if current.web_password_hash:
         io.say("Already set up (password and two-step code). Going on to the device keys.")
     else:
@@ -93,6 +96,24 @@ def run_setup(*, secrets_path: Path, settings: Settings, setup_token_path: Path,
         io.say(key)
     if not missing:
         io.say("The device keys already exist. Make a new one with: sudo bash server/pair.sh <id> <role>")
+    return 0
+
+
+def _ai_keys_only(secrets_path: Path, settings: Settings, io: Io,
+                  check: Callable[..., tuple[str, str]], current: Secrets) -> int:
+    """No website: the devices come in over SSH, so only the AI keys are needed here."""
+    missing = [(p, label) for p, label in PROVIDERS if getattr(current, f"{p}_api_key") is None]
+    if not missing:
+        io.say("Both AI keys are already set.")
+        return 0
+    keys = {}
+    for provider, label in missing:
+        key = _ask_key(io, settings, provider, label, check)
+        if key:
+            keys[f"{provider}_api_key"] = key
+    if keys:
+        update_secrets_file(secrets_path, keys)
+        io.say("Saved.")
     return 0
 
 
