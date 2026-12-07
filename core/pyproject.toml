@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "httpx>=0.29.0",
     "jarvis-shared",
+    "numpy>=2.5.5",
     "pydantic>=2.7",
 ]
 

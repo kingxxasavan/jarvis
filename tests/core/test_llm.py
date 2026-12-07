@@ -290,3 +290,13 @@ async def test_no_candidates_reason():
     gw, _ = make(lambda r: ok(), chains={"fast": []})
     with pytest.raises(LLMUnavailable, match="no models configured"):
         await gw.chat("fast", [])
+
+
+def test_embed_model_is_first_usable_embed_entry():
+    gw, _ = make(lambda r: ok(), chains={"embed": ["nvidia:e1", "ollama:e2"]})
+    assert gw.embed_model() == "nvidia:e1"
+    gw, _ = make(lambda r: ok(), chains={"embed": ["nvidia:e1", "ollama:e2"]},
+                 secrets=Secrets(ollama_api_key=KEY))
+    assert gw.embed_model() == "ollama:e2"
+    gw, _ = make(lambda r: ok(), chains={"fast": ["ollama:a"]})
+    assert gw.embed_model() is None

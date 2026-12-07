@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+
 from jarvis_shared.redact import redact
 
 Origin = Literal["pack", "learned", "owner"]
@@ -161,6 +163,24 @@ class MemoryStore:
             sql += " AND f.private=0"
         sql += " ORDER BY bm25(facts_fts) LIMIT ?"
         return [_to_fact(r) for r in self._db.execute(sql, (match, limit))]
+
+    def facts(self, *, include_private: bool) -> list[Fact]:
+        """All non-retired facts, optionally including private ones."""
+        sql = f"SELECT {_COLUMNS} FROM facts WHERE retired=0"
+        if not include_private:
+            sql += " AND private=0"
+        return [_to_fact(r) for r in self._db.execute(sql + " ORDER BY rowid")]
+
+    def get_embeddings(self, model: str) -> dict[str, np.ndarray]:
+        rows = self._db.execute("SELECT fact_id, vector FROM embeddings WHERE model=?", (model,))
+        return {fid: np.frombuffer(blob, dtype=np.float32) for fid, blob in rows}
+
+    def put_embeddings(self, model: str, items: dict[str, np.ndarray]) -> None:
+        with self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO embeddings (fact_id, model, vector) VALUES (?,?,?)",
+                [(fid, model, np.asarray(v, dtype=np.float32).tobytes()) for fid, v in items.items()],
+            )
 
     def replace_people(self, people: list[dict]) -> None:
         with self._db:

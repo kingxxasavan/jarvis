@@ -260,6 +260,13 @@ class Gateway:
 
         return await self._first_success(chain, call)
 
+    def embed_model(self) -> str | None:
+        """First usable model of the embed chain as "provider:model", or None."""
+        for m in self._chain_models("embed"):
+            if m.provider in self._settings.providers and self._key(m.provider):
+                return str(m)
+        return None
+
     async def embed(self, texts: list[str], *, input_type: str = "passage") -> list[list[float]]:
         async def call(ref: ModelRef) -> list[list[float]]:
             body = {
