@@ -115,3 +115,54 @@ def test_whisper_folder_that_is_not_a_faster_whisper_model_is_skipped(tmp_path):
     _minimum(tmp_path)
     (tmp_path / "whisper-large-v3-turbo").mkdir()  # e.g. a transformers copy, no model.bin
     assert voice_files(tmp_path).whisper == "large-v3-turbo"
+
+
+def test_unexpected_crash_is_written_to_the_log(tmp_path, monkeypatch):
+    import jarvis_agent.__main__ as m
+
+    cfg = tmp_path / "agent.toml"
+    cfg.write_text('[link]\nurl = "ws://127.0.0.1:9/ws/device"\n')
+    key = tmp_path / "agent.secrets.toml"
+    key.write_text('key = "abcdefghijklmnopqrstuvwxyz"\n')
+
+    def boom(c):
+        raise OSError("no microphone found")
+
+    monkeypatch.setattr(m, "build_voice", boom)
+    log = tmp_path / "agent.log"
+    rc = m.main(["--config", str(cfg), "--secrets", str(key), "--log-file", str(log)])
+    assert rc == 1
+    text = log.read_text()
+    assert "no microphone found" in text and "Traceback" in text
+    assert "abcdefghijklmnopqrstuvwxyz" not in text
+
+
+def test_check_lets_the_last_word_finish_before_closing():
+    import numpy as np
+
+    from jarvis_agent.__main__ import check
+    from jarvis_agent.config import AgentConfig
+
+    calls = []
+
+    class Voice:
+        device = "cpu"
+
+        def synth(self, text):
+            return np.ones(10, np.float32), 22050
+
+    class Player:
+        def play(self, a, r):
+            calls.append("play")
+
+        def wait_done(self, timeout=None):
+            calls.append("wait")
+            return True
+
+        def close(self):
+            calls.append("close")
+
+    cfg = AgentConfig.model_validate({"link": {"url": "wss://x/ws/device"}})
+    check(cfg, build=lambda c: (object(), Voice(), Player()), sleep=lambda s: calls.append(s))
+    assert calls[:2] == ["play", "wait"] and calls[-1] == "close"
+    assert any(isinstance(c, float) and c >= 0.3 for c in calls[2:-1])

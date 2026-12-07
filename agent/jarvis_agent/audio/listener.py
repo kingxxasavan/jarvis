@@ -74,6 +74,7 @@ class Listener:
         max_utterance_s: float = 30.0,
         preroll_s: float = 0.4,
         wake_cooldown_s: float = 1.5,
+        echo_tail_s: float = 0.4,
     ) -> None:
         self._wake, self._vad, self._turn, self._stt = wake, vad, turn, stt
         self._follow_up_s = follow_up_s
@@ -81,7 +82,9 @@ class Listener:
         self._barge_in_mode = barge_in
         self._wake_threshold = wake_threshold
         self._speech_threshold = speech_threshold
-        self._playing = playing
+        # True while Jarvis talks. The voice loop swaps in its own "speaking" so that the
+        # gap between two sentences still counts.
+        self.playing = playing
         self._min_pause_s = min_pause_s
         self._max_pause_s = max_pause_s
         self._turn_every_s = turn_check_every_s
@@ -89,6 +92,8 @@ class Listener:
         self._max_utt_s = max_utterance_s
         self._preroll_s = preroll_s
         self._wake_cooldown_s = wake_cooldown_s
+        self._echo_tail_s = echo_tail_s
+        self._echo_until = float("-inf")
 
         self._preroll: deque[np.ndarray] = deque()
         self._preroll_len = 0
@@ -111,20 +116,31 @@ class Listener:
     def on_frame(self, frame: np.ndarray, now: float) -> list[Event]:
         frame = np.asarray(frame, dtype=np.float32).reshape(-1)
         dur = frame.size / RATE
-        playing = self._playing()
+        playing = self.playing()
         if self._was_playing and not playing:
-            self._follow_until = now + self._follow_up_s  # the reply just finished
+            # The reply just finished. The speaker and the mic lag the player a little, so
+            # what the mic hears for a moment is still Jarvis: forget it and don't count it.
+            self._follow_until = now + self._follow_up_s
+            self._echo_until = now + self._echo_tail_s
+            self._speech_run = 0.0
         self._was_playing = playing
+        in_echo = now < self._echo_until
 
         woke = self._wake.score(frame) >= self._wake_threshold and now >= self._wake_quiet_until
         speech = self._vad.prob(frame) >= self._speech_threshold
-        self._remember(frame)
+        if in_echo:
+            self._preroll.clear()
+            self._preroll_len = 0
+        else:
+            self._remember(frame)
 
         if self._capturing:
             return self._continue_capture(frame, now, speech)
 
         events: list[Event] = []
-        self._speech_run = self._speech_run + dur if speech else 0.0
+        # In "wake" mode (speakers) the mic hears Jarvis while he talks: that is not Savan.
+        counts = speech and not in_echo and not (playing and self._barge_in_mode == "wake")
+        self._speech_run = self._speech_run + dur if counts else 0.0
         if woke:
             self._wake.reset()
             self._wake_quiet_until = now + self._wake_cooldown_s

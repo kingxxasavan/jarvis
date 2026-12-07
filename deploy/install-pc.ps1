@@ -54,6 +54,13 @@ try {
 if ($Gpu) { Write-Host "NVIDIA graphics found: speech-to-text will run on the GPU." }
 else { Write-Host "No NVIDIA graphics: speech-to-text will run on the CPU (small.en)." }
 
+# A running agent keeps files in .venv open and Windows won't let uv replace them.
+if (Get-ScheduledTask -TaskName "Jarvis Agent" -ErrorAction SilentlyContinue) {
+    Write-Host "Stopping the running Jarvis agent while its files are updated..."
+    Stop-ScheduledTask -TaskName "Jarvis Agent" -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+}
+
 Say "Installing Python 3.12 and the agent (the first time downloads a couple of GB)"
 & $UvExe sync --package jarvis-agent --no-dev --frozen
 if ($LASTEXITCODE -ne 0) { Fail "uv sync failed (the error is above)." }

@@ -60,7 +60,8 @@ class Link:
         self._outage_after_s = outage_after_s
         self._hello_timeout_s = hello_timeout_s
         self.inbox: asyncio.Queue[Message] = asyncio.Queue()
-        self.voice_active = False
+        # The PC has the voice unless the core says otherwise; the Lenovo waits to be told.
+        self.voice_active = role == "pc"
         self.connected = False
         self._ws = None
         self._stop = asyncio.Event()

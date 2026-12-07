@@ -29,7 +29,8 @@ def _sounddevice_input(samplerate: int, blocksize: int, callback: Callable[..., 
     import sounddevice as sd  # imported late: needs the PortAudio library
 
     return sd.InputStream(
-        samplerate=samplerate, blocksize=blocksize, channels=1, dtype="float32", callback=callback,
+        samplerate=samplerate, blocksize=blocksize, channels=1, dtype="float32",
+        latency="low", callback=callback,  # the default "high" adds ~0.2 s to barge-in
     )
 
 

@@ -283,3 +283,29 @@ def test_whisper_runs_on_the_pc_gpu():
     stt = WhisperStt(local if local.is_dir() else "large-v3-turbo")
     assert stt.device == "cuda"
     assert stt.transcribe(np.zeros(RATE, np.float32)) is not None
+
+
+def test_mic_asks_for_low_latency(monkeypatch):
+    import sys
+    import types
+
+    from jarvis_agent.audio import mic as mic_mod
+
+    seen = {}
+    fake = types.SimpleNamespace(InputStream=lambda **kw: seen.update(kw) or object())
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    mic_mod._sounddevice_input(16000, 512, lambda *a: None)
+    assert seen["latency"] == "low" and seen["samplerate"] == 16000
+
+
+def test_whisper_drops_text_it_made_up_from_noise():
+    class Seg:
+        def __init__(self, text, no_speech_prob, avg_logprob):
+            self.text, self.no_speech_prob, self.avg_logprob = text, no_speech_prob, avg_logprob
+
+    class Model:
+        def transcribe(self, audio, **kwargs):
+            return iter([Seg(" Thank you.", 0.92, -1.4), Seg(" what's due", 0.05, -0.2)]), None
+
+    stt = WhisperStt("x", device="cpu", factory=lambda m, d, c: Model())
+    assert stt.transcribe(noise(0.5)) == "what's due"

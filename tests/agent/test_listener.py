@@ -203,3 +203,31 @@ def test_wake_alone_is_sent_so_jarvis_can_answer():
     utts = r.of(UtteranceReady)
     assert len(utts) == 1 and utts[0].wake is True
     assert len(r.stt.heard[0]) >= int(0.3 * 16000)  # the phrase itself (preroll) was kept
+
+
+def test_own_voice_tail_after_playback_is_not_a_follow_up():
+    """Speakers: the mic still hears Jarvis for a moment after the player's queue empties."""
+    r = Rig(barge_in="wake")
+    r.playing = True
+    r.feed(SPEECH, 60)  # his own voice through the mic
+    r.playing = False
+    r.feed(SPEECH, 4)  # the last ~130 ms still coming out of the speaker
+    r.feed(SIL, 60)
+    assert r.of(UtteranceReady) == []
+    assert r.stt.heard == []
+
+
+def test_follow_up_still_works_once_the_echo_has_died_down():
+    r = Rig(barge_in="wake")
+    r.playing = True
+    r.feed(SPEECH, 60)
+    r.playing = False
+    r.feed(SPEECH, 4)
+    r.feed(SIL, 20)
+    r.feed(SPEECH, 20)  # Savan answers
+    r.feed(SIL, 40)
+    utts = r.of(UtteranceReady)
+    assert len(utts) == 1 and utts[0].wake is False
+    heard = r.stt.heard[0]
+    # his 20 frames of words and some quiet around them, none of Jarvis's 64 echo frames
+    assert int((heard == SPEECH).sum()) == 20 * FRAME

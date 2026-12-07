@@ -234,3 +234,59 @@ async def test_a_failing_message_does_not_stop_the_loop():
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert voice.said == ["Two."]
+
+
+async def test_speaking_covers_the_whole_reply_not_just_the_queue():
+    loop, link, _, player, _ = make()
+    assert not loop.speaking
+    utt = await ask(loop, link)
+    await loop.handle_message(chunk(utt, "First sentence."))
+    player.is_playing = False  # the queue ran dry before the next sentence came
+    assert loop.speaking
+    await loop.handle_message(chunk(utt, "", final=True))
+    assert not loop.speaking
+
+
+async def test_speaking_while_a_sentence_is_being_made():
+    import threading
+
+    loop, _, voice, player, _ = make()
+    gate = threading.Event()
+    plain = voice.synth
+    voice.synth = lambda text: (gate.wait(2), plain(text))[1]
+    task = asyncio.create_task(loop.say("Back online."))
+    await asyncio.sleep(0.05)
+    assert loop.speaking and not player.is_playing
+    gate.set()
+    await task
+
+
+async def test_barge_in_ends_speaking():
+    loop, link, _, player, _ = make()
+    utt = await ask(loop, link)
+    await loop.handle_message(chunk(utt, "A long answer."))
+    await loop.handle_events([BargeIn()])
+    assert not loop.speaking
+
+
+async def test_link_lines_are_not_spoken_by_the_quiet_machine():
+    loop, link, voice, _, _ = make()
+    link.voice_active = False  # the Lenovo while the PC has the voice
+    loop.notice("I've lost the server, sir. Still trying.")
+    await asyncio.sleep(0.05)
+    assert voice.said == []
+
+
+async def test_wire_makes_the_listener_follow_the_loops_speaking_state():
+    from jarvis_agent.voice_loop import wire
+
+    class L:
+        playing = staticmethod(lambda: False)
+
+    listener = L()
+    link, voice, player = FakeLink(), FakeVoice(), FakePlayer()
+    loop = wire(link, listener, voice, player, device_id="pc")
+    utt = await ask(loop, link)
+    await loop.handle_message(chunk(utt, "Hello."))
+    player.is_playing = False
+    assert listener.playing() is True

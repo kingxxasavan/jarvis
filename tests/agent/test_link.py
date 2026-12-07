@@ -301,3 +301,10 @@ async def test_replaced_by_same_id_backs_off_instead_of_fighting(ft):
             assert ft.sleeps[:4] == [1, 2, 5, 10]
     finally:
         await core.stop()
+
+
+def test_pc_assumes_the_voice_until_told_and_lenovo_stays_quiet():
+    pc = Link("ws://127.0.0.1:9", "pc", "pc", "k" * 20, lambda t: None)
+    lenovo = Link("ws://127.0.0.1:9", "lenovo", "lenovo", "k" * 20, lambda t: None)
+    assert pc.voice_active is True
+    assert lenovo.voice_active is False

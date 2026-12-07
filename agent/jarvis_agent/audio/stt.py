@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 Factory = Callable[[str, str, str], Any]
 CPU_MODEL = "small.en"
 RATE_WARMUP = 16000  # one second of silence
+NO_SPEECH_PROB = 0.6  # whisper's own thresholds for "this segment was not speech"
+LOW_LOGPROB = -1.0
 
 
 def _add_cuda_dll_dirs() -> None:
@@ -61,7 +63,11 @@ class WhisperStt:
             audio, language="en", beam_size=1, vad_filter=False,
             condition_on_previous_text=False, without_timestamps=True,
         )
-        return "".join(s.text for s in segments).strip()
+        # Whisper invents "Thank you." from noise; its own no-speech test catches that.
+        kept = [s.text for s in segments
+                if not (getattr(s, "no_speech_prob", 0.0) > NO_SPEECH_PROB
+                        and getattr(s, "avg_logprob", 0.0) < LOW_LOGPROB)]
+        return "".join(kept).strip()
 
     def transcribe(self, audio: np.ndarray) -> str:
         return self._run(self._model, np.asarray(audio, dtype=np.float32).reshape(-1))

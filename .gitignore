@@ -12,3 +12,4 @@ agent/models/
 secrets.toml.*
 .secrets*
 agent.toml
+logs/

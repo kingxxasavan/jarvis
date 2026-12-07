@@ -101,6 +101,10 @@ While the PC is connected the Lenovo stays quiet. When the PC turns off, the Len
   right mic is the Windows default. Look in `logs\agent.log`.
 - **Speech-to-text says CPU on the PC**: the GPU libraries failed to load; the log says why. It still works,
   just slower.
+- **He stops hearing after the PC wakes from sleep, or after you switch headphones/speakers**: the agent
+  doesn't reopen the mic by itself yet. `Stop-ScheduledTask 'Jarvis Agent'; Start-ScheduledTask 'Jarvis Agent'`.
+- **He went quiet and stays quiet**: the last lines of `logs\agent.log` say why he stopped. Windows doesn't
+  restart him after a crash, so `Start-ScheduledTask 'Jarvis Agent'` (or log off and on).
 - **The setup page says the token is wrong**: `sudo cat /opt/jarvis/data/setup-token` on the server.
 - **HTTPS doesn't work**: the A record isn't pointing at the VPS yet, or ports 80/443 are blocked by the VPS
   provider's firewall.

@@ -13,6 +13,7 @@ import logging
 import statistics
 import sys
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from jarvis_shared.config import ConfigError
 log = logging.getLogger("jarvis_agent")
 
 READY_LINE = "All systems ready, sir."
+SPEAKER_TAIL_S = 0.5  # the device still has this much to play when the queue empties
 LOG_MAX_BYTES = 5_000_000
 PIPER = "jarvis-high.onnx"
 WAKE_DIR = "openwakeword"
@@ -97,12 +99,13 @@ def fetch_models(models_dir: Path, download=None) -> None:
     download(["hey_jarvis_v0.1"], target_directory=str(Path(models_dir) / WAKE_DIR))
 
 
-def check(cfg: AgentConfig, build=build_voice) -> str:
+def check(cfg: AgentConfig, build=build_voice, sleep=time.sleep) -> str:
     """Load every voice model and say one line: proves the mic models, voice and speaker work."""
     _listener, voice, player = build(cfg)
     audio, rate = voice.synth(READY_LINE)
     player.play(audio, rate)
     player.wait_done(30)
+    sleep(SPEAKER_TAIL_S)  # let the last word come out of the speaker
     player.close()
     return f"voice: {voice.device}"
 
@@ -174,11 +177,11 @@ async def _amain(args: argparse.Namespace) -> None:
             await _link_only(link)
             return
         from jarvis_agent.audio.mic import Mic
-        from jarvis_agent.voice_loop import VoiceLoop
+        from jarvis_agent.voice_loop import wire
 
         print("Loading the voice models...", flush=True)
         listener, voice, player = await asyncio.to_thread(build_voice, cfg)
-        voice_loop = VoiceLoop(link, listener, voice, player, device_id=cfg.link.device_id)
+        voice_loop = wire(link, listener, voice, player, device_id=cfg.link.device_id)
         frames: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
         mic = Mic(lambda f: loop.call_soon_threadsafe(frames.put_nowait, (f, time.monotonic())))
@@ -219,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         pass
+    except Exception:  # under the logon task this file is the only trace
+        print("Jarvis agent stopped on an error:", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        return 1
     finally:
         if stream is not None:
             sys.stdout, sys.stderr = saved

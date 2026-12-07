@@ -25,6 +25,7 @@ from jarvis_shared.speech_text import to_speech
 log = logging.getLogger(__name__)
 
 OFFLINE_LINE = "I can't reach the server right now, sir."
+REPLY_STALE_S = 15  # a reply whose last chunk never came stops counting as speaking
 
 
 class VoiceLoop:
@@ -43,10 +44,19 @@ class VoiceLoop:
         self._reply_id: str | None = None
         self._cancelled: set[str] = set()
         self._speak_lock = asyncio.Lock()
+        self._synth_busy = 0
+        self._reply_open = False  # a reply has started and its final chunk hasn't come
+        self._reply_seen_at = float("-inf")
         self._tasks: set[asyncio.Task] = set()
         self.latencies_ms: list[float] = []
 
     # ---- speaking ----------------------------------------------------------
+
+    @property
+    def speaking(self) -> bool:
+        """Jarvis is talking: a reply is under way, a sentence is being made, or audio is queued."""
+        reply = self._reply_open and self._clock() - self._reply_seen_at < REPLY_STALE_S
+        return self._synth_busy > 0 or reply or bool(self._player.is_playing)
 
     async def say(self, text: str) -> None:
         text = to_speech(text)
@@ -54,20 +64,28 @@ class VoiceLoop:
             await self._speak(text)
 
     def notice(self, text: str) -> None:
-        """For the link's own notices ("I've lost the server", "Back online")."""
+        """For the link's own notices ("I've lost the server", "Back online"). Only the machine
+        that has the voice says them, so the PC and the Lenovo don't talk at once."""
+        if not self._link.voice_active:
+            log.info("not the voice owner, not saying: %s", text)
+            return
         task = asyncio.get_running_loop().create_task(self.say(text))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _speak(self, text: str, wanted: Callable[[], bool] = lambda: True) -> bool:
-        async with self._speak_lock:  # keeps sentences in order
-            if not wanted():
-                return False
-            audio, rate = await asyncio.to_thread(self._voice.synth, text)
-            if audio.size == 0 or not wanted():  # he may have talked over it meanwhile
-                return False
-            self._player.play(audio, rate)
-            return True
+        self._synth_busy += 1
+        try:
+            async with self._speak_lock:  # keeps sentences in order
+                if not wanted():
+                    return False
+                audio, rate = await asyncio.to_thread(self._voice.synth, text)
+                if audio.size == 0 or not wanted():  # he may have talked over it meanwhile
+                    return False
+                self._player.play(audio, rate)
+                return True
+        finally:
+            self._synth_busy -= 1
 
     # ---- from the core -----------------------------------------------------
 
@@ -86,6 +104,8 @@ class VoiceLoop:
         if c.utterance_id != self._latest_utt or c.reply_id in self._cancelled:
             return  # an answer that was replaced or talked over
         self._reply_id = c.reply_id
+        self._reply_open = not c.final
+        self._reply_seen_at = self._clock()
         if not c.text.strip():
             return
         wanted = lambda: c.utterance_id == self._latest_utt and c.reply_id not in self._cancelled  # noqa: E731
@@ -104,6 +124,7 @@ class VoiceLoop:
     async def handle_events(self, events: list[Event]) -> None:
         for ev in events:
             if isinstance(ev, BargeIn):
+                self._reply_open = False
                 self._player.stop()
                 rid = self._reply_id
                 if rid is not None and rid not in self._cancelled:
@@ -120,6 +141,7 @@ class VoiceLoop:
                         wake=ev.wake, ended_at=time.time())
         self._latest_utt = utt_id
         self._reply_id = None
+        self._reply_open = False
         if await self._link.send(msg):
             self._ended_at = {utt_id: ev.ended_at}
             log.info("heard: %d words", len(ev.text.split()))
@@ -151,3 +173,10 @@ class VoiceLoop:
                     log.exception("listening hit an error; still listening")
 
         await asyncio.gather(from_core(), from_mic())
+
+
+def wire(link: Any, listener: Any, voice: Any, player: Any, *, device_id: str) -> VoiceLoop:
+    """Build the loop and make the listener treat the whole reply as Jarvis talking."""
+    loop = VoiceLoop(link, listener, voice, player, device_id=device_id)
+    listener.playing = lambda: loop.speaking
+    return loop
