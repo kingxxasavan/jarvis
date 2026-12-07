@@ -1,0 +1,101 @@
+{
+  "format": "people/1",
+  "note": "One entry per person. The camera module enrols faces from 'photos'. Only the owner can command Jarvis. Extra fields are allowed.",
+  "people": [
+    {
+      "id": "savan",
+      "name": "Savan",
+      "call_them": ["sir", "Savan"],
+      "age": 17,
+      "birthday": "2009-04-20",
+      "relation": "owner",
+      "can_command": true,
+      "photos": [],
+      "notes": "Senior at Palisades High. Hoodie every day, hood up. Messy grown-out hair (haircut before senior portraits on 2026-12-16). About 5 ft 6, slim, brown skin."
+    },
+    {
+      "id": "chetnaben",
+      "name": "Chetnaben Patel",
+      "call_them": ["your mom"],
+      "relation": "mother",
+      "can_command": false,
+      "photos": [],
+      "notes": "Comes into the room to yell, bring laundry, call him. Very religious. Makes his chai every day. Hindi at home."
+    },
+    {
+      "id": "bhaveshkumar",
+      "name": "Bhaveshkumar Patel",
+      "call_them": ["your dad"],
+      "relation": "father",
+      "can_command": false,
+      "photos": [],
+      "notes": "Works; schedule to be learned. Did driving practice with Savan."
+    },
+    {
+      "id": "deval",
+      "name": "Deval Patel",
+      "call_them": ["your brother", "Deval"],
+      "age": 20,
+      "relation": "brother",
+      "can_command": false,
+      "photos": [],
+      "notes": "In college (probably UNC Charlotte). Most frequent visitor to the room: tech, the printer (about every 2 months), being annoying. Savan owes him about $2,000 (phone, lost Apple Watch, old PC)."
+    },
+    {
+      "id": "parneel",
+      "name": "Parneel",
+      "relation": "close friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Since middle school. TSA co-president. Knows Savan best; first person he'd go to if something went wrong. AP Lit, sits in front."
+    },
+    {
+      "id": "andrew",
+      "name": "Andrew",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Since middle school. TSA co-president. Smartest person Savan knows; robotics, ~5 languages. Python class. Printing the Cryptic Glasses parts."
+    },
+    {
+      "id": "benson",
+      "name": "Benson",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Since last year (APUSH). AP Lit project partner, sits next to him; homeroom. Gamer. Helps on the website."
+    },
+    {
+      "id": "cameron",
+      "name": "Cameron",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Since freshman year (Mrs. Indu's CS class). First lunch; buys Savan a cookie and sparkling ice water for $5. Chill, argues about sports, asks Arkia diabolical questions."
+    },
+    {
+      "id": "lian",
+      "name": "Lian",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Met this year. Works on the website with Savan and Benson."
+    },
+    {
+      "id": "rayan",
+      "name": "Rayan",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Mutual friend, first lunch. Big, wears glasses, the funny one."
+    },
+    {
+      "id": "landon",
+      "name": "Landon",
+      "relation": "friend",
+      "can_command": false,
+      "photos": [],
+      "notes": "Mutual friend. Tall, in ROTC."
+    }
+  ]
+}
