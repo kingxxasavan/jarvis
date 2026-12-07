@@ -16,7 +16,7 @@ from jarvis_shared.config import Secrets, Settings
 from jarvis_shared.redact import redact
 from starlette.websockets import WebSocketDisconnect
 
-from jarvis_core.auth import SessionStore, client_ip, LOOPBACK
+from jarvis_core.auth import LOOPBACK, SessionStore, client_ip
 from jarvis_core.brain import Brain
 from jarvis_core.devices import DeviceHub
 from jarvis_core.llm import Gateway
@@ -31,9 +31,8 @@ log = logging.getLogger(__name__)
 PERSONA = Path(__file__).parent / "persona.md"
 MIN_DEVICE_KEY = 16  # also rejects empty keys and the secrets.example.toml placeholder
 CLOSE_BAD_HELLO, CLOSE_BAD_KEY, CLOSE_REPLACED = 4400, 4401, 4409
-
-
 NO_PACK = "I don't have your memory pack yet, sir."
+
 
 def create_app(
     settings: Settings,
