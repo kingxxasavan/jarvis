@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JARVIS mockup v2: realistic build view and briefing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  :root { --c:#3ee8ff; --c2:#0a84ff; --glow:rgba(62,232,255,.55); --dim:rgba(62,232,255,.16); --ink:#e6fbff; }
+  body.amber { --c:#ffb347; --c2:#ff6a00; --glow:rgba(255,170,60,.55); --dim:rgba(255,170,60,.16); --ink:#fff3e0; }
+  body.ice   { --c:#e8f4ff; --c2:#7fb2ff; --glow:rgba(210,230,255,.5); --dim:rgba(210,230,255,.14); --ink:#ffffff; }
+
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; color:var(--c); font-family:'Rajdhani','Segoe UI',sans-serif; }
+  canvas#gl { position:fixed; inset:0; display:block; }
+  .fx { position:fixed; inset:0; pointer-events:none; }
+  .vignette { background:radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.8) 100%); }
+  .mono { font-family:'Share Tech Mono',monospace; }
+
+  .topbar { position:fixed; top:0; left:0; right:0; height:44px; display:flex; align-items:center; justify-content:space-between;
+            padding:0 20px; letter-spacing:.3em; font-size:13px; border-bottom:1px solid var(--dim); pointer-events:none; z-index:5; }
+  .topbar b { color:var(--ink); text-shadow:0 0 10px var(--glow); }
+  .topbar .mid { opacity:.65; font-size:12px; letter-spacing:.12em; }
+
+  /* parts lists, one on each side */
+  .list { position:fixed; top:62px; width:236px; z-index:4; transition:opacity .5s, transform .5s; }
+  .list.left { left:16px; } .list.right { right:16px; }
+  .list h4 { margin:0 0 8px; font-size:11px; letter-spacing:.3em; font-weight:600; opacity:.8; border-bottom:1px solid var(--dim); padding-bottom:6px; }
+  .list.right h4 { text-align:right; }
+  .row { position:relative; padding:6px 10px; margin-bottom:5px; border:1px solid transparent; background:rgba(255,255,255,.015);
+         opacity:.28; transition:opacity .35s, border-color .35s, background .35s; }
+  .list.left .row { border-left:2px solid var(--dim); } .list.right .row { border-right:2px solid var(--dim); text-align:right; }
+  .row .nm { font-weight:700; font-size:13px; letter-spacing:.12em; color:var(--ink); }
+  .row .sp { font-family:'Share Tech Mono',monospace; font-size:10.5px; opacity:.75; }
+  .row .pr { position:absolute; top:6px; font-family:'Share Tech Mono',monospace; font-size:13px; color:var(--c); }
+  .list.left .row .pr { right:10px; } .list.right .row .pr { left:10px; }
+  .row.done { opacity:.8; }
+  .row.active { opacity:1; border-color:var(--c); background:rgba(62,232,255,.07); box-shadow:0 0 16px var(--dim) inset; }
+  body.amber .row.active { background:rgba(255,170,60,.07); }
+  .row.active .nm { text-shadow:0 0 10px var(--glow); }
+
+  svg#arrows { position:fixed; left:0; top:0; width:100vw; height:100vh; pointer-events:none; z-index:3; transition:opacity .5s; }
+
+  .hudb { position:fixed; left:50%; bottom:62px; transform:translateX(-50%); width:min(460px, 46vw); text-align:center; z-index:4; transition:opacity .5s; }
+  .hudb .line { display:flex; justify-content:space-between; font-size:13px; letter-spacing:.18em; color:var(--ink); }
+  .hudb .line b { color:var(--c); font-family:'Share Tech Mono',monospace; letter-spacing:0; font-size:15px; text-shadow:0 0 10px var(--glow); }
+  .hudb .bar { height:3px; background:var(--dim); margin:6px 0; } .hudb .bar div { height:100%; width:0; background:var(--c); box-shadow:0 0 10px var(--glow); transition:width .35s; }
+  .hudb .tick { font-family:'Share Tech Mono',monospace; font-size:11.5px; opacity:.8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hudb .note { font-size:10px; opacity:.45; letter-spacing:.1em; margin-top:2px; }
+
+  .bottombar { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:20px; z-index:6; }
+  .group { display:flex; gap:6px; align-items:center; } .group .cap { font-size:11px; letter-spacing:.25em; opacity:.55; margin-right:4px; }
+  .chip { cursor:pointer; background:#000; color:var(--c); border:1px solid var(--dim); padding:6px 12px; font:600 12px 'Rajdhani',sans-serif; letter-spacing:.2em; transition:all .25s; }
+  .chip:hover { border-color:var(--c); box-shadow:0 0 12px var(--glow); } .chip.active { background:var(--c); color:#000; box-shadow:0 0 16px var(--glow); }
+
+  /* briefing: panels live only in the right half, the model owns the left half */
+  body.brief .list, body.brief svg#arrows, body.brief .hudb { opacity:0; pointer-events:none; }
+  body.brief .list.left { transform:translateX(-30px); } body.brief .list.right { transform:translateX(30px); }
+  #brief { position:fixed; top:58px; bottom:58px; right:2%; width:47%; display:none; z-index:4; pointer-events:none; }
+  body.brief #brief { display:block; }
+  .panel { position:absolute; padding:12px 15px; border:1px solid var(--dim); background:linear-gradient(180deg, rgba(14,24,30,.82), rgba(0,0,0,.82));
+           box-shadow:0 0 30px rgba(0,0,0,.6), inset 0 0 20px var(--dim);
+           clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+           opacity:0; animation:pop .75s cubic-bezier(.2,.9,.25,1) forwards; animation-delay:var(--d); }
+  .panel h4 { margin:0 0 6px; font-weight:600; letter-spacing:.25em; font-size:11px; opacity:.85; }
+  .panel::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; background:var(--c); box-shadow:0 0 14px var(--glow); opacity:0; animation:sweep .9s ease-out forwards; animation-delay:var(--d); }
+  @keyframes pop { 0% { opacity:0; transform:perspective(1000px) rotateY(-22deg) translateX(50px) scale(.92); clip-path:inset(0 0 100% 0); }
+                   60% { opacity:1; } 100% { opacity:1; transform:perspective(1000px) rotateY(-4deg); } }
+  @keyframes sweep { 0% { top:0; opacity:1 } 100% { top:100%; opacity:0 } }
+  .big { font-size:26px; font-weight:700; color:var(--ink); letter-spacing:.06em; text-shadow:0 0 14px var(--glow); line-height:1; }
+  .panel p { margin:5px 0 0; color:var(--ink); opacity:.85; font-size:14px; line-height:1.3; }
+  .tl { display:flex; margin-top:10px; } .tl div { flex:1; border-top:2px solid var(--dim); padding-top:7px; position:relative; font-size:12.5px; color:var(--ink); }
+  .tl div::before { content:''; position:absolute; top:-6px; left:0; width:10px; height:10px; border-radius:50%; background:#000; border:2px solid var(--c); }
+  .tl div.now::before { background:var(--c); box-shadow:0 0 12px var(--glow); } .tl b { display:block; color:var(--c); font-size:11px; letter-spacing:.15em; }
+  .cb { margin-top:7px; } .cb .t { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--ink); padding-right:6px; } .cb .t span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .cb .t span:last-child { flex:none; }
+  .cb .t span:last-child { font-family:'Share Tech Mono',monospace; color:var(--c); }
+  .cb .tr { height:5px; background:var(--dim); margin-top:3px; } .cb .tr div { height:100%; width:0; background:linear-gradient(90deg, var(--c2), var(--c)); box-shadow:0 0 10px var(--glow); animation:grow 1.2s ease-out forwards; animation-delay:calc(var(--d) + .5s); }
+  @keyframes grow { to { width:var(--w); } }
+  .todo { margin:6px 0 0; padding:0; list-style:none; } .todo li { color:var(--ink); font-size:13px; padding:2px 0 2px 16px; position:relative; }
+  .todo li::before { content:''; position:absolute; left:0; top:7px; width:8px; height:8px; border:1px solid var(--c); }
+  .todo li.done { opacity:.45; text-decoration:line-through; } .todo li.done::before { background:var(--c); }
+  .wave { display:flex; gap:3px; align-items:center; height:28px; margin-top:4px; }
+  .wave i { width:3px; background:var(--c); box-shadow:0 0 8px var(--glow); animation:wv 1s ease-in-out infinite; }
+  @keyframes wv { 0%,100% { height:3px } 50% { height:var(--h) } }
+  .caret { display:inline-block; width:7px; height:14px; background:var(--c); vertical-align:-2px; animation:blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0 } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="fx vignette"></div>
+<svg id="arrows"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs><g id="arrowG"></g></svg>
+
+<div class="topbar">
+  <div><b>J.A.R.V.I.S</b> &nbsp;// <span id="modeName">FABRICATION</span></div>
+  <div class="mid mono" id="req">"build me the glasses, show me how it goes together"</div>
+  <div class="mono" id="clock">--:--:--</div>
+</div>
+
+<div class="list left"><h4>STRUCTURE</h4><div id="rowsL"></div></div>
+<div class="list right"><h4>ELECTRONICS &amp; OPTICS</h4><div id="rowsR"></div></div>
+
+<div class="hudb">
+  <div class="line"><span id="pc">PARTS 0/12</span><span>COST <b id="cost">$0.00</b> <span style="opacity:.6">/ <span id="tot"></span></span></span></div>
+  <div class="bar"><div id="pbar"></div></div>
+  <div class="tick" id="tick">&nbsp;</div>
+  <div class="note">prices are estimates in this mockup. The real Jarvis looks up live prices.</div>
+</div>
+
+<div id="brief">
+  <div class="panel" style="--d:.1s; left:0; top:0; width:100%;">
+    <h4>PROJECT</h4><div class="big">CRYPTIC GLASSES V1</div>
+    <p>3D-printed smart glasses with a heads-up display over the right eye. An ESP32-C3 with a 0.42" OLED projects through a 10&nbsp;mm lens onto an acrylic combiner.</p>
+  </div>
+  <div class="panel" style="--d:.5s; left:0; top:25%; width:100%;">
+    <h4>REVISIONS</h4>
+    <div class="tl"><div><b>REV A</b>Outboard pods</div><div><b>REV B</b>Custom temples</div><div><b>REV C</b>Slim brow</div><div class="now"><b>REV D</b>Current</div></div>
+  </div>
+  <div class="panel" style="--d:.9s; left:0; top:44%; width:49%;">
+    <h4>BUDGET · <span id="btot"></span></h4>
+    <div class="cb"><div class="t"><span>USB-C charger + switch</span><span>$7.90</span></div><div class="tr"><div style="--w:100%"></div></div></div>
+    <div class="cb"><div class="t"><span>LiPo 150 mAh</span><span>$5.95</span></div><div class="tr"><div style="--w:75%"></div></div></div>
+    <div class="cb"><div class="t"><span>ESP32-C3 + OLED</span><span>$5.90</span></div><div class="tr"><div style="--w:75%"></div></div></div>
+    <div class="cb"><div class="t"><span>Lenses + optics</span><span>$8.70</span></div><div class="tr"><div style="--w:100%"></div></div></div>
+  </div>
+  <div class="panel" style="--d:1.3s; left:51%; top:44%; width:49%;">
+    <h4>OPEN ITEMS</h4>
+    <ul class="todo"><li class="done">Export every part to STL</li><li>Measure your parts</li><li>Re-export with real numbers</li><li>Print the optics test block</li></ul>
+  </div>
+  <div class="panel" style="--d:1.7s; left:0; top:76%; width:100%;">
+    <h4>JARVIS</h4><div class="wave" id="wave"></div><p id="say"></p>
+  </div>
+</div>
+
+<div class="bottombar">
+  <div class="group"><span class="cap">VIEW</span>
+    <button class="chip active" id="b-build" data-choice="v2-view-build" onclick="setMode('build')">BUILD</button>
+    <button class="chip" id="b-brief" data-choice="v2-view-briefing" onclick="setMode('brief')">BRIEFING</button></div>
+  <div class="group"><span class="cap">COLOR</span>
+    <button class="chip active" id="t-cyan" data-choice="v2-color-cyan" onclick="setTheme('cyan')">HOLO CYAN</button>
+    <button class="chip" id="t-amber" data-choice="v2-color-amber" onclick="setTheme('amber')">ARC AMBER</button>
+    <button class="chip" id="t-ice" data-choice="v2-color-ice" onclick="setTheme('ice')">ICE WHITE</button></div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const THEMES = { cyan:0x3ee8ff, amber:0xffb347, ice:0xe8f4ff };
+let accent = new THREE.Color(THEMES.cyan);
+const tintables = []; const tint = m => { tintables.push(m); m.color.copy(accent); return m; };
+
+// ---------- renderer and scene ----------
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x000000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(32, innerWidth/innerHeight, 0.1, 400);
+const camK = innerWidth < 1100 ? 1.5 : 1.12;
+camera.position.set(20*camK, 10*camK, 28*camK);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 0.5;
+controls.target.set(0, 0, -6.5); controls.minDistance = 14; controls.maxDistance = 90;
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.85));
+composer.addPass(new OutputPass());
+
+// lights: a key light, a coloured rim on the back, a white rim on the other side
+const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(10, 18, 14); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left:-20, right:20, top:20, bottom:-20, near:1, far:80 });
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xffffff, 2.6); rim.position.set(-14, 7, -22); tint(rim); scene.add(rim);
+const rim2 = new THREE.DirectionalLight(0xffffff, 1.1); rim2.position.set(18, 4, -12); scene.add(rim2);
+scene.add(new THREE.AmbientLight(0xffffff, 0.06));
+
+// floor: shadows, a soft light pool, faint grid and rings
+const FLOOR = -4;
+const shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.ShadowMaterial({ opacity:.7 }));
+shadowFloor.rotation.x = -Math.PI/2; shadowFloor.position.y = FLOOR; shadowFloor.receiveShadow = true; scene.add(shadowFloor);
+const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gx = gc.getContext('2d');
+const grad = gx.createRadialGradient(128,128,0,128,128,128); grad.addColorStop(0,'rgba(255,255,255,1)'); grad.addColorStop(1,'rgba(255,255,255,0)');
+gx.fillStyle = grad; gx.fillRect(0,0,256,256);
+const pool = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), tint(new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(gc), transparent:true, opacity:.09, depthWrite:false })));
+pool.rotation.x = -Math.PI/2; pool.position.set(0, FLOOR+.01, -6.5); scene.add(pool);
+const grid = new THREE.GridHelper(100, 100); grid.material.transparent = true; grid.material.opacity = .05; tint(grid.material); grid.position.y = FLOOR; scene.add(grid);
+const ringMat = tint(new THREE.MeshBasicMaterial({ transparent:true, opacity:.22, side:THREE.DoubleSide }));
+const rings = [new THREE.RingGeometry(12.5,12.6,160), new THREE.RingGeometry(13.6,13.9,80,1,0,Math.PI*1.2), new THREE.RingGeometry(11.2,11.3,80,1,0,Math.PI*.55)]
+  .map(g => { const m = new THREE.Mesh(g, ringMat); m.rotation.x = -Math.PI/2; m.position.set(0, FLOOR+.02, -6.5); scene.add(m); return m; });
+
+// ---------- materials ----------
+const M = {
+  plastic: new THREE.MeshPhysicalMaterial({ color:0x0c0c0e, roughness:.38, clearcoat:.5, clearcoatRoughness:.35, envMapIntensity:.9 }),
+  tinted:  new THREE.MeshPhysicalMaterial({ color:0x55606e, roughness:.03, transmission:.9, thickness:.25, ior:1.49, envMapIntensity:1.4 }),
+  clear:   new THREE.MeshPhysicalMaterial({ color:0xe8f8ff, roughness:.02, transmission:1, thickness:.4, ior:1.5, envMapIntensity:1.5 }),
+  pcbG:    new THREE.MeshStandardMaterial({ color:0x0b4a2c, roughness:.5, metalness:.1 }),
+  pcbB:    new THREE.MeshStandardMaterial({ color:0x111214, roughness:.45, metalness:.1 }),
+  chip:    new THREE.MeshStandardMaterial({ color:0x151515, roughness:.25 }),
+  metal:   new THREE.MeshStandardMaterial({ color:0xd0d4da, roughness:.22, metalness:1 }),
+  foil:    new THREE.MeshStandardMaterial({ color:0xb8bfc8, roughness:.35, metalness:.9 }),
+  gold:    new THREE.MeshStandardMaterial({ color:0xd8aa4c, roughness:.28, metalness:1 }),
+  kapton:  new THREE.MeshStandardMaterial({ color:0xc98a18, roughness:.35, transparent:true, opacity:.85 }),
+  rubber:  new THREE.MeshStandardMaterial({ color:0x1b1c1f, roughness:.85 }),
+  red:     new THREE.MeshStandardMaterial({ color:0xb01818, roughness:.5 }),
+  black:   new THREE.MeshStandardMaterial({ color:0x0a0a0a, roughness:.5 }),
+  screen:  tint(new THREE.MeshBasicMaterial({ color:0xffffff })),
+  led:     new THREE.MeshBasicMaterial({ color:0xff2a2a }),
+};
+function mesh(geo, mat, pos=[0,0,0], rot=[0,0,0]) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(...pos); m.rotation.set(...rot); m.castShadow = true; m.receiveShadow = true; return m;
+}
+function rr(Kind, w, h, r, cx=0, cy=0) {
+  const p = new Kind(), x = cx-w/2, y = cy-h/2;
+  p.moveTo(x+r,y); p.lineTo(x+w-r,y); p.quadraticCurveTo(x+w,y,x+w,y+r); p.lineTo(x+w,y+h-r); p.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  p.lineTo(x+r,y+h); p.quadraticCurveTo(x,y+h,x,y+h-r); p.lineTo(x,y+r); p.quadraticCurveTo(x,y,x+r,y); return p;
+}
+
+// ---------- part builders ----------
+const B = {
+  frame() { const s = rr(THREE.Shape, 15.8, 4.8, 1.3);
+    s.holes.push(rr(THREE.Path, 6.0, 3.8, 1.1, -3.75, -.25), rr(THREE.Path, 6.0, 3.8, 1.1, 3.75, -.25));
+    const g = new THREE.ExtrudeGeometry(s, { depth:.45, bevelEnabled:true, bevelThickness:.12, bevelSize:.1, bevelSegments:3, curveSegments:28 }); g.translate(0,0,-.225);
+    const grp = new THREE.Group(); grp.add(mesh(g, M.plastic));
+    grp.add(mesh(new RoundedBoxGeometry(3.2, .9, .5, 3, .2), M.plastic, [0, 2.05, -.05]));      // brow bar detail
+    return grp; },
+  lens() { const g = new THREE.ExtrudeGeometry(rr(THREE.Shape, 5.85, 3.65, 1.05), { depth:.1, bevelEnabled:true, bevelThickness:.03, bevelSize:.03, bevelSegments:2, curveSegments:28 });
+    g.translate(0,0,-.05); const grp = new THREE.Group(); grp.add(mesh(g, M.tinted)); return grp; },
+  temple() { const grp = new THREE.Group();
+    grp.add(mesh(new RoundedBoxGeometry(.42, .95, 12, 4, .2), M.plastic));
+    grp.add(mesh(new RoundedBoxGeometry(.42, .85, 2.8, 4, .2), M.plastic, [0, -.75, -7.0], [.55, 0, 0]));   // ear bend
+    grp.add(mesh(new THREE.CylinderGeometry(.18,.18,.5,16), M.metal, [0, 0, 5.8], [0,0,Math.PI/2]));       // hinge pin
+    return grp; },
+  board() { const grp = new THREE.Group();
+    grp.add(mesh(new RoundedBoxGeometry(.12, 2.0, 2.5, 2, .04), M.pcbG));
+    grp.add(mesh(new THREE.BoxGeometry(.1, .95, 1.35), M.black, [.11, .35, .15]));
+    const scr = mesh(new THREE.PlaneGeometry(1.15, .62), M.screen, [.165, .38, .15], [0, Math.PI/2, 0]); scr.castShadow = false; grp.add(scr);
+    grp.add(mesh(new THREE.BoxGeometry(.08, .5, .5), M.chip, [.1, -.55, .65]));
+    for (let i=0;i<8;i++) grp.add(mesh(new THREE.BoxGeometry(.04, .14, .1), M.gold, [.08, -.93, -1.05 + i*.3]));
+    grp.add(mesh(new RoundedBoxGeometry(.28, .32, .75, 2, .1), M.metal, [.1, -.4, -1.05]));                   // USB-C
+    return grp; },
+  charger() { const grp = new THREE.Group();
+    grp.add(mesh(new RoundedBoxGeometry(.12, 1.4, 2.0, 2, .04), M.pcbB));
+    grp.add(mesh(new RoundedBoxGeometry(.32, .34, .85, 2, .12), M.metal, [.12, -.2, -.65]));
+    grp.add(mesh(new THREE.BoxGeometry(.06, .12, .2), M.led, [.08, .45, .6]));
+    grp.add(mesh(new THREE.BoxGeometry(.3, .35, .85), M.metal, [.1, .95, .2]));                              // slide switch body
+    grp.add(mesh(new THREE.BoxGeometry(.14, .18, .25), M.black, [.1, 1.18, .3]));                            // slide knob
+    for (let i=0;i<5;i++) grp.add(mesh(new THREE.BoxGeometry(.04, .12, .12), M.gold, [.08, .6, -.7 + i*.32]));
+    return grp; },
+  battery() { const grp = new THREE.Group();
+    grp.add(mesh(new RoundedBoxGeometry(.45, .9, 2.7, 3, .14), M.foil));
+    grp.add(mesh(new THREE.BoxGeometry(.47, .92, .5), M.kapton, [0, 0, 1.05]));
+    grp.add(mesh(new THREE.CylinderGeometry(.04,.04,1.2,8), M.red, [0, .2, 1.85], [Math.PI/2,0,0]));
+    grp.add(mesh(new THREE.CylinderGeometry(.04,.04,1.2,8), M.black, [0, -.05, 1.85], [Math.PI/2,0,0]));
+    return grp; },
+  optic() { const pts = [new THREE.Vector2(0,0), new THREE.Vector2(.5,0), new THREE.Vector2(.5,.08)];
+    for (let i=1;i<=12;i++){ const a = i/12*Math.PI/2; pts.push(new THREE.Vector2(.5*Math.cos(a), .08 + .29*Math.sin(a))); }
+    const g = new THREE.LatheGeometry(pts, 40); g.translate(0,-.18,0);
+    const grp = new THREE.Group(); grp.add(mesh(g, M.clear, [0,0,0], [0,0,-Math.PI/2]));
+    grp.add(mesh(new THREE.TorusGeometry(.53, .05, 10, 40), M.black, [0,0,0], [0,Math.PI/2,0])); return grp; },
+  combiner() { const grp = new THREE.Group(); grp.add(mesh(new THREE.BoxGeometry(1.2, 1.2, .08), M.clear)); return grp; },
+  speaker() { const grp = new THREE.Group();
+    grp.add(mesh(new THREE.CylinderGeometry(.6,.6,.25,40), M.rubber, [0,0,0], [0,0,Math.PI/2]));
+    grp.add(mesh(new THREE.TorusGeometry(.6,.05,10,40), M.metal, [.13,0,0], [0,Math.PI/2,0]));
+    grp.add(mesh(new THREE.CircleGeometry(.5, 32), M.metal, [.14,0,0], [0,Math.PI/2,0]));
+    return grp; },
+};
+
+// ---------- parts: name, spec, price, list side, builder, final position, rotation ----------
+const PARTS = [
+  ['FRAME',            'black PETG · 158 mm',      0.60, 'L', B.frame,    [0, 0, 0]],
+  ['LENS · LEFT',      'tinted acrylic · 2 mm',    2.00, 'L', B.lens,     [-3.75, -.25, .02]],
+  ['LENS · RIGHT',     'tinted acrylic · 2 mm',    2.00, 'L', B.lens,     [ 3.75, -.25, .02]],
+  ['TEMPLE · LEFT',    'battery bay inside',       0.35, 'L', B.temple,   [-8.05, .8, -6.3]],
+  ['TEMPLE · RIGHT',   'wire groove inside',       0.35, 'L', B.temple,   [ 8.05, .8, -6.3]],
+  ['DISPLAY BOARD',    'ESP32-C3 + 0.42" OLED',    5.90, 'R', B.board,    [ 8.62, .95, -1.45]],
+  ['CHARGER + SWITCH', 'Adafruit USB-C LiPo',      7.90, 'R', B.charger,  [-8.6, .9, -1.3], [0, Math.PI, 0]],
+  ['BATTERY',          'LiPo · 150 mAh',           5.95, 'R', B.battery,  [-8.58, .8, -5.2]],
+  ['DISPLAY LENS',     '10 mm plano-convex',       3.50, 'R', B.optic,    [ 6.4, 1.6, -.85]],
+  ['COMBINER',         'clear acrylic · 45°',      1.20, 'R', B.combiner, [ 5.0, 1.25, -.6], [0, Math.PI/4, 0]],
+  ['SPEAKER · LEFT',   'reused from OhO Elite',    0.00, 'L', B.speaker,  [-8.4, .75, -11.4], [0, Math.PI, 0]],
+  ['SPEAKER · RIGHT',  'reused from OhO Elite',    0.00, 'R', B.speaker,  [ 8.4, .75, -11.4]],
+];
+const TOTAL = PARTS.reduce((a,p)=>a+p[2],0);
+document.getElementById('tot').textContent = '$'+TOTAL.toFixed(2)+' est.';
+document.getElementById('btot').textContent = '$'+TOTAL.toFixed(2)+' EST.';
+
+const model = new THREE.Group(); scene.add(model);
+const edgeMats = [];
+const parts = PARTS.map(([name, spec, price, side, build, pos, rot=[0,0,0]], i) => {
+  const g = build();
+  const center = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+  const em = tint(new THREE.LineBasicMaterial({ transparent:true, opacity:0, depthWrite:false })); edgeMats.push(em);
+  g.traverse(o => { if (o.isMesh && o.material !== M.screen) o.add(new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), em)); });
+  const final = new THREE.Vector3(...pos);
+  const out = final.clone().add(new THREE.Vector3((Math.random()-.5)*5, 3+Math.random()*4, 4+Math.random()*4)).normalize();
+  const row = document.createElement('div'); row.className = 'row';
+  row.innerHTML = `<div class="nm">${name}</div><div class="sp">${spec}</div><div class="pr">${price ? '$'+price.toFixed(2) : 'OWNED'}</div>`;
+  document.getElementById(side==='L' ? 'rowsL' : 'rowsR').appendChild(row);
+  g.userData = { name, price, side, center, em, row, final, state:'pending',
+    start: final.clone().add(out.multiplyScalar(18 + Math.random()*8)),
+    q0: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random()*3, Math.random()*3, Math.random()*3)),
+    q1: new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)) };
+  g.visible = false; model.add(g); return g;
+});
+
+// ---------- timeline ----------
+const STEP = .95, FLY = 1.3, LOOP = 22;
+const ease = t => t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+let mode = 'build', loopIdx = -1, viewOff = 0;
+const clock = new THREE.Clock(), v = new THREE.Vector3();
+const tickEl = document.getElementById('tick'), arrowG = document.getElementById('arrowG'), svg = document.getElementById('arrows');
+const say = m => { tickEl.textContent = '> ' + m; };
+
+function frame() {
+  const now = clock.getElapsedTime();
+  let t = now % LOOP; const idx = Math.floor(now / LOOP);
+  if (mode === 'brief') t = 18;
+  if (mode === 'build' && idx !== loopIdx) { loopIdx = idx; parts.forEach(p => p.userData.state = 'reset'); say('Loading cryptic_glasses_v1_d.scad · 12 parts'); }
+  const fade = (mode==='build' && t > LOOP-1.0) ? Math.max(0, (LOOP-t)/1.0) : 1;
+  let landed = 0, cost = 0;
+  parts.forEach((p, i) => {
+    const u = p.userData, s = 1.0 + i*STEP, k = Math.min(1, Math.max(0, (t-s)/FLY));
+    p.visible = t > s - .05 && fade > 0;
+    p.position.lerpVectors(u.start, u.final, ease(k));
+    p.quaternion.slerpQuaternions(u.q0, u.q1, ease(k));
+    const flash = k >= 1 ? Math.max(0, 1 - (t-s-FLY)/.8) : 0;
+    u.em.opacity = (k < 1 && p.visible ? .55 : 0) + flash*.9;
+    p.scale.setScalar((1 + flash*.05) * (fade < 1 ? fade : 1));
+    let st = !p.visible ? 'pending' : k < 1 ? 'active' : (t-s-FLY) < 1.2 ? 'active' : 'done';
+    if (k >= 1) { landed++; cost += u.price; }
+    if (st !== u.state) {
+      if (st === 'active' && u.state !== 'active') say(`Placing ${u.name.toLowerCase()} · ${u.price ? '$'+u.price.toFixed(2) : 'owned'}`);
+      u.row.className = 'row ' + (st==='pending' ? '' : st); u.state = st;
+    }
+  });
+  if (landed === parts.length && mode==='build' && tickEl.dataset.done !== String(loopIdx)) { tickEl.dataset.done = loopIdx; say('Assembly complete · no overlaps · ready to print'); }
+  document.getElementById('pc').textContent = `PARTS ${landed}/${parts.length}`;
+  document.getElementById('cost').textContent = '$' + cost.toFixed(2);
+  document.getElementById('pbar').style.width = (landed/parts.length*100) + '%';
+
+  rings[0].rotation.z += .0015; rings[1].rotation.z -= .004; rings[2].rotation.z += .008;
+
+  // briefing: shift the model into the left half and shrink it a little, so the panels never cover it
+  const wantOff = mode==='brief' ? innerWidth*.25 : 0; viewOff += (wantOff - viewOff)*.06;
+  camera.setViewOffset(innerWidth, innerHeight, viewOff, 0, innerWidth, innerHeight);
+  const sc = mode==='brief' ? .82 : 1; model.scale.setScalar(model.scale.x + (sc - model.scale.x)*.06);
+
+  controls.update(); composer.render();
+
+  // arrows from each list row to its part
+  let html = '';
+  if (mode === 'build') parts.forEach(p => {
+    const u = p.userData; if (!p.visible || u.state === 'pending') return;
+    const r = u.row.getBoundingClientRect();
+    v.copy(u.center); p.localToWorld(v); v.project(camera);
+    const x2 = (v.x*.5+.5)*innerWidth, y2 = (-v.y*.5+.5)*innerHeight;
+    const L = u.side === 'L', x1 = L ? r.right + 4 : r.left - 4, y1 = r.top + r.height/2, sx = L ? 1 : -1;
+    const hot = u.state === 'active';
+    html += `<path d="M${x1},${y1} C${x1+sx*70},${y1} ${x2-sx*50},${y2} ${x2},${y2}" fill="none" stroke="currentColor" stroke-width="${hot?1.6:1}" opacity="${hot?1:.45}" marker-end="url(#ah)"/>`;
+    if (hot) html += `<circle cx="${x2}" cy="${y2}" r="9" fill="none" stroke="currentColor" opacity=".8"/>`;
+  });
+  arrowG.innerHTML = html;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- buttons ----------
+window.setTheme = name => {
+  document.body.classList.remove('amber','ice'); if (name !== 'cyan') document.body.classList.add(name);
+  accent = new THREE.Color(THEMES[name]); tintables.forEach(m => m.color.copy(accent));
+  svg.style.color = getComputedStyle(document.body).getPropertyValue('--c');
+  ['cyan','amber','ice'].forEach(n => document.getElementById('t-'+n).classList.toggle('active', n===name));
+};
+svg.style.color = '#3ee8ff';
+const wave = document.getElementById('wave');
+for (let i=0;i<54;i++){ const b=document.createElement('i'); b.style.setProperty('--h',(5+Math.random()*22)+'px'); b.style.animationDelay=(Math.random()*-1)+'s'; wave.appendChild(b); }
+const LINE = 'Sir, revision D is ready to print. Parts come to about $' + TOTAL.toFixed(2) + '. Measure your parts first so the files match what you own.';
+let typer;
+window.setMode = m => {
+  mode = m; document.body.classList.toggle('brief', m==='brief');
+  document.getElementById('b-build').classList.toggle('active', m==='build');
+  document.getElementById('b-brief').classList.toggle('active', m==='brief');
+  document.getElementById('modeName').textContent = m==='brief' ? 'PROJECT BRIEFING' : 'FABRICATION';
+  document.getElementById('req').textContent = m==='brief' ? '"where am I on the glasses?"' : '"build me the glasses, show me how it goes together"';
+  clearInterval(typer); const el = document.getElementById('say'); el.innerHTML = '';
+  if (m==='brief') { let i=0; setTimeout(()=>{ typer = setInterval(()=>{ i++; el.innerHTML = LINE.slice(0,i)+'<span class="caret"></span>'; if (i>=LINE.length) clearInterval(typer); }, 26); }, 2100); }
+  else loopIdx = -1;
+};
+addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+setInterval(()=>{ document.getElementById('clock').textContent = new Date().toTimeString().slice(0,8); }, 500);
+</script>
+</body>
+</html>

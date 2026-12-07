@@ -1,0 +1,11 @@
+.superpowers/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+secrets.toml
+agent.secrets.toml
+data/
+agent/models/
+*.sqlite
+*.sqlite-*
