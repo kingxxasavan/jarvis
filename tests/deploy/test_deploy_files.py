@@ -19,3 +19,12 @@ def test_pc_installer_stops_the_running_agent_before_replacing_its_files():
     sync = script.find("sync --package jarvis-agent")
     assert stop != -1 and sync != -1
     assert stop < sync
+
+
+def test_personal_memory_is_not_in_git():
+    # The repo is public so the server can clone it without a login; the pack is copied over by scp.
+    tracked = subprocess.run(["git", "ls-files", "memory/memory-pack", "memory/savan-memory.md"],
+                             cwd=ROOT, capture_output=True, text=True).stdout
+    assert tracked == ""
+    for path in ("memory/memory-pack/pack.json", "memory/savan-memory.md"):
+        assert subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode == 0, path

@@ -172,3 +172,22 @@ Final: Ruling: the task's -Execute path is not wrapped in quotes — Task Schedu
 Final: Ruling: the frame queue is unbounded — wake and VAD take a few ms per 32 ms frame even on the Lenovo; frames that pile up during a transcription are caught up afterwards — cost: if the Lenovo can't keep up, replies get slower over time (the log shows it).
 Final: Ruling: an utterance sent in the ~10-20 s before a silent drop is noticed (no close from the network, ping timeout not yet hit) is lost without "I can't reach the server" — the ping timeout bounds it and the reconnect is automatic — cost: he repeats himself once after a network blip.
 Final: Ruling: Caddy's encode gzip with the WebSocket link — Caddy v2 leaves 101 Switching Protocols upgrades alone — cost: if wrong, the PC's link fails on night one and the log shows it; remove the encode line.
+
+## Server installer, 2026-12-07 night (plan docs/superpowers/plans/2026-12-07-server-installer.md)
+
+# SDD ledger — plan: /home/user/jarvis/docs/superpowers/plans/2026-12-07-server-installer.md
+Spec: docs/superpowers/specs/2026-12-07-server-installer-design.md (approved by Savan: "It fine build it").
+Executor: inline (executing-plans). Baseline: 315 passed.
+Pre-flight: T2 pair.new_device_key and setup_cli module -> T3 install.sh calls `python -m jarvis_core.setup_cli --secrets --settings --setup-token`: consistent. T1 and T4 share nothing with the others.
+Ruling: Savan said "build it" after the approaches; the plan is executed without a separate plan review — he asked to go now — cost: a plan detail he would change shows up in the final message instead.
+Task 1: complete (commits 20ecd5a..d7b1339, tests: uv run pytest tests/core -q → 170 passed)
+Task 2: Ruling: the QR is drawn compact (23 lines, half blocks) for a dark terminal; segno has no mode with fixed colours that fits an SSH window, so the seed is printed under it for a light theme or a failed scan — cost: on a light terminal he types the seed by hand.
+Task 2: Ruling: setup_cli imports MIN_PASSWORD from web.py so the website and the terminal share one rule — cost: none.
+Task 2: note: run for real in a pseudo terminal (hidden password not echoed, QR drawn, wrong code refused, right code taken, both device keys printed once).
+Task 2: complete (commits d7b1339..046ec8d, tests: uv run pytest -m "not hardware" -q → 327 passed, 2 deselected in 16.10s)
+Task 3: Ruling: run end to end in this container from a fresh copy without the pack (fake systemctl, apt-get, caddy and runuser; uv sync, rsync, useradd, chown and the core real): domain asked, scp wait (Enter before copying says not there yet, after copying takes it), setup prompts, keys printed, secrets.toml jarvis 600, 174 facts, 75 MB, /setup 404 after restart; re-run: saved domain offered, pack kept, no prompts, no new keys, one restart; no terminal: fallback printed — not covered: real systemd, real Caddy/HTTPS, apt, uv sync as the jarvis user — cost: a mistake there shows up on his VPS.
+Task 3: Ruling: the no-terminal fallback warns that pair.sh replaces a machine's old key — cost: none.
+Task 3: complete (commits 046ec8d..7afb500, tests: uv run pytest -m "not hardware" -q → 336 passed, 2 deselected)
+Task 4: Ruling: the memory pack was sent to Savan as a zip in the chat before it left git, because a fresh clone no longer has it and a pull on an old clone deletes the files — cost: none.
+Task 4: Ruling: only memory/memory-pack/ and memory/savan-memory.md leave git; docs/CONTEXT.md (his habits and routine) and test names stay public — they hold no money, accounts or private section — cost: if he minds, those docs need the same treatment.
+Task 4: Ruling: the git history still holds the old memory files; rewriting it (force push of main and this branch) is irreversible and waits for his explicit OK — cost: anyone digging through old commits can still read them until then.

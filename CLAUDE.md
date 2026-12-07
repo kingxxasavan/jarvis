@@ -25,16 +25,17 @@ Savan's personal Jarvis: a voice-first assistant spread over three machines (Ubu
 - Tests: `uv run pytest -m "not hardware" -q` (hardware tests need the PC's mic, speakers and GPU)
 - Core server: `uv run python -m jarvis_core`
 - PC agent: `uv run python -m jarvis_agent --role pc` (`--no-voice` link only, `--check` voice check)
-- Install: VPS `sudo bash deploy/vps-install.sh <domain>`; PC `deploy\install-pc.ps1`; Lenovo `deploy\install-pc.ps1 -Role lenovo`
+- Install: VPS `sudo bash server/install.sh` (installs and runs the terminal setup); PC `deploy\install-pc.ps1`; Lenovo `deploy\install-pc.ps1 -Role lenovo`
 
 ## Layout
 
 - `shared/jarvis_shared`: config, protocol, redaction, spoken-text helpers.
 - `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub, web login).
 - `agent/jarvis_agent`: Windows agent: link to the VPS, `voice/` (Piper, player), `audio/` (mic, wake word, VAD, turn end, whisper, listener), `voice_loop.py`.
-- `deploy/`: `vps-install.sh`, `pair.sh`, Caddyfile, systemd unit, `install-pc.ps1` (PC and Lenovo). Setup steps are in `README.md`.
+- `server/`: `install.sh` (install + terminal setup), `lib.sh` (its tested helpers), `pair.sh`, Caddyfile, systemd unit.
+- `deploy/`: `install-pc.ps1` (PC and Lenovo). Setup steps are in `README.md`.
 - `scripts/latency.py`: end of speech to first sound, 10 runs.
-- `memory/`: the memory pack about Savan (private; imported into the core's memory).
+- `memory/`: `build_pack.py`. The memory pack about Savan (`memory/memory-pack/`, `savan-memory.md`) is private and git-ignored (the repo is public); the server installer takes it by scp.
 - `tests/`: shared, core and agent tests.
 
 ## Working with Savan

@@ -13,3 +13,6 @@ secrets.toml.*
 .secrets*
 agent.toml
 logs/
+# Personal memory: never in git (the repo is public). The server installer takes it by scp.
+memory/memory-pack/
+memory/savan-memory.md

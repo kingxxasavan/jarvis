@@ -11,7 +11,8 @@ Set them up in that order: server, then PC, then Lenovo.
 ## 1. The server (Ubuntu VPS)
 
 You need: the VPS, a domain or subdomain for Jarvis (like `jarvis.yourdomain.com`), your free Ollama and
-NVIDIA API keys, and an authenticator app on your phone.
+NVIDIA API keys, an authenticator app on your phone, and the memory pack (`memory-pack` folder) on your PC.
+The memory pack is private, so it is not in git; keep your copy safe.
 
 1. At your domain registrar, add an **A record** for the subdomain pointing at the VPS's public IP.
 2. On the VPS:
@@ -19,25 +20,24 @@ NVIDIA API keys, and an authenticator app on your phone.
    ```bash
    git clone https://github.com/kingxxasavan/jarvis.git
    cd jarvis
-   sudo bash deploy/vps-install.sh jarvis.yourdomain.com
+   sudo bash server/install.sh
    ```
 
-   It installs Caddy (HTTPS), uv and Python 3.12, copies the code to `/opt/jarvis`, starts the
-   `jarvis-core` service and prints a **setup token**.
-3. Open `https://jarvis.yourdomain.com/setup`, paste the token, pick a password, scan the QR code with your
-   authenticator app, type a code from it, and paste your Ollama and NVIDIA keys. Jarvis restarts by himself.
-4. Make a key for each machine (each one is shown once, keep the terminal open until you paste it):
-
-   ```bash
-   sudo bash /opt/jarvis/deploy/pair.sh pc pc
-   sudo bash /opt/jarvis/deploy/pair.sh lenovo lenovo
-   ```
+   It asks for your domain, installs Caddy (HTTPS), uv and Python 3.12, copies the code to `/opt/jarvis`
+   and starts the `jarvis-core` service. Along the way:
+   - **Memory pack:** it prints an `scp` command. Run it on your PC in PowerShell, in the folder that has
+     `memory-pack` in it, then press Enter on the server (or type `skip` and do it later).
+   - **Setup, right in the terminal:** pick a password, scan the QR code with your authenticator app (or
+     type the key under it), type a code, paste your Ollama and NVIDIA keys (hidden; each one is tested).
+   - **Device keys:** it prints a key for the PC and one for the Lenovo, once. Keep the terminal open
+     until you've pasted them into the PC and Lenovo installers.
 
 Check it: `https://jarvis.yourdomain.com/status` (log in with password + code). It shows the AI providers,
 about 174 facts and the connected machines. Logs: `journalctl -u jarvis-core -f`.
 
-**Update later:** `cd ~/jarvis && git pull && sudo bash deploy/vps-install.sh jarvis.yourdomain.com`.
-Your `secrets.toml` and `data/` (memory) in `/opt/jarvis` are kept.
+**Update later:** `cd ~/jarvis && git pull && sudo bash server/install.sh` (it remembers the domain).
+Your `secrets.toml`, `data/` (memory) and the memory pack in `/opt/jarvis` are kept.
+**New key for a machine:** `sudo bash /opt/jarvis/server/pair.sh pc pc` (replaces that machine's old key).
 
 ## 2. The main PC (voice)
 
@@ -96,7 +96,8 @@ While the PC is connected the Lenovo stays quiet. When the PC turns off, the Len
 
 ## Trouble
 
-- **"The server refused my key"**: run `pair.sh` again on the server and `install-pc.ps1 -Reconfigure`.
+- **"The server refused my key"**: run `sudo bash /opt/jarvis/server/pair.sh pc pc` on the server and
+  `install-pc.ps1 -Reconfigure` on the PC.
 - **He never hears the wake word**: Windows Settings > Privacy > Microphone > allow desktop apps. Check the
   right mic is the Windows default. Look in `logs\agent.log`.
 - **Speech-to-text says CPU on the PC**: the GPU libraries failed to load; the log says why. It still works,
@@ -105,7 +106,10 @@ While the PC is connected the Lenovo stays quiet. When the PC turns off, the Len
   doesn't reopen the mic by itself yet. `Stop-ScheduledTask 'Jarvis Agent'; Start-ScheduledTask 'Jarvis Agent'`.
 - **He went quiet and stays quiet**: the last lines of `logs\agent.log` say why he stopped. Windows doesn't
   restart him after a crash, so `Start-ScheduledTask 'Jarvis Agent'` (or log off and on).
-- **The setup page says the token is wrong**: `sudo cat /opt/jarvis/data/setup-token` on the server.
+- **Jarvis says he doesn't have your memory pack**: copy it over (the `scp` line the installer printed)
+  and run `sudo bash server/install.sh` again.
+- **Setup without the terminal**: open `https://<domain>/setup`; the token is in
+  `sudo cat /opt/jarvis/data/setup-token`.
 - **HTTPS doesn't work**: the A record isn't pointing at the VPS yet, or ports 80/443 are blocked by the VPS
   provider's firewall.
 

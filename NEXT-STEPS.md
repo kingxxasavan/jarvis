@@ -24,16 +24,19 @@ GUI mockups: `ui/design/build-and-briefing-v1.html` and `-v2.html` (v2 is the ap
 | 11 | Agent link (PC → VPS, reconnects, "lost the server" / "back online") | done, reviewed (fixed a reconnect hot loop) |
 | 12 | Voice out: Piper voice, sentence chunker, interruptible player | done |
 | 13 | Voice in: mic, "hey jarvis" wake word, Silero VAD, smart-turn, faster-whisper, listener, voice loop, latency script | done |
-| 14 | Deploy: `deploy/vps-install.sh`, `pair.sh`, Caddyfile, systemd unit, `install-pc.ps1` (PC and Lenovo), README | done |
+| 14 | Deploy: server installer, `pair.sh`, Caddyfile, systemd unit, `install-pc.ps1` (PC and Lenovo), README | done |
+| + | One-command server install with the setup in the terminal (`server/install.sh`); memory pack out of git | done |
 
 Tests: `uv run pytest -m "not hardware" -q` (all pass). The hardware tests (real Piper voice, whisper on the GPU) run on the PC.
 The wake word, Silero and smart-turn models were also run for real on a recorded "Hey Jarvis" clip.
 
 ## Left to do (in order)
 
-1. **Install it** (README.md): VPS first (`sudo bash deploy/vps-install.sh <domain>`, then `/setup`, then
-   `pair.sh pc pc` and `pair.sh lenovo lenovo`), then the PC (`deploy\install-pc.ps1`), then the Lenovo
-   (`install-pc.ps1 -Role lenovo -ModelsFrom <copy of agent\models>`).
+1. **Install it** (README.md): VPS first (`git clone`, then `sudo bash server/install.sh`: it installs,
+   takes the memory pack by scp, runs the setup in the terminal and prints the pc and lenovo keys), then the
+   PC (`deploy\install-pc.ps1`), then the Lenovo (`install-pc.ps1 -Role lenovo -ModelsFrom <copy of agent\models>`).
+   The memory pack is not in git any more (the repo is public): keep the copy on the PC.
+   Old memory files are still in the git history until Savan OKs a history rewrite.
    `install-pc.ps1` has not been run on Windows yet: if it trips, the error says where.
 2. **Night-one check** (README "Night-one check", plan Task 14 Step 3). When all six pass, tag `p1-done`.
 3. If latency is over 1500 ms: the brain answers in one non-streamed call per round (ruling R6); streaming the
