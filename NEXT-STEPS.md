@@ -1,8 +1,9 @@
 # Jarvis: what's built and what's left
 
-Status on 2026-12-07. Phase 1 (foundation and voice) of `docs/superpowers/plans/2026-12-06-jarvis-p1-foundation-voice.md`.
+Status on 2026-12-07 (evening). Phase 1 (foundation and voice) of `docs/superpowers/plans/2026-12-06-jarvis-p1-foundation-voice.md`
+is **code complete**. What's left is installing it and the night-one check on the real machines.
 Full design: `docs/2026-12-06-jarvis-design.md`. Master plan for all phases: `docs/superpowers/plans/2026-12-06-jarvis-master-plan.md`.
-Build log with every decision (rulings R1–R36) and the deferred fixes: `docs/build-log.md`.
+Build log with every decision (rulings R1–R53) and the deferred fixes: `docs/build-log.md`.
 Everything talked about (habits, what makes this build different, layout, decisions): `docs/CONTEXT.md`.
 GUI mockups: `ui/design/build-and-briefing-v1.html` and `-v2.html` (v2 is the approved one).
 
@@ -20,25 +21,27 @@ GUI mockups: `ui/design/build-and-briefing-v1.html` and `-v2.html` (v2 is the ap
 | 8 | Brain, persona and core tools | done, reviewed |
 | 9 | Core server and device hub | done, reviewed |
 | 10 | Web login with 2-step code, setup and status page | done, reviewed |
-| 11 | Agent link (PC → VPS, reconnects, "lost the server" / "back online") | built (commit d7e84a5), **review not run yet** |
+| 11 | Agent link (PC → VPS, reconnects, "lost the server" / "back online") | done, reviewed (fixed a reconnect hot loop) |
+| 12 | Voice out: Piper voice, sentence chunker, interruptible player | done |
+| 13 | Voice in: mic, "hey jarvis" wake word, Silero VAD, smart-turn, faster-whisper, listener, voice loop, latency script | done |
+| 14 | Deploy: `deploy/vps-install.sh`, `pair.sh`, Caddyfile, systemd unit, `install-pc.ps1` (PC and Lenovo), README | done |
 
-Tests: 234 passed, 1 skipped (`uv run pytest -m "not hardware" -q`).
-
-The approved 3D build-view GUI is in `ui/design/build-and-briefing-v2.html` (UI is the last phase).
+Tests: `uv run pytest -m "not hardware" -q` (all pass). The hardware tests (real Piper voice, whisper on the GPU) run on the PC.
+The wake word, Silero and smart-turn models were also run for real on a recorded "Hey Jarvis" clip.
 
 ## Left to do (in order)
 
-1. **Review Task 11.** Check `agent/jarvis_agent/link.py` against the Task 11 section of the plan. Open points the implementer raised:
-   the 10 s HelloAck timeout uses real time and has no test; `config.py` imports the private `_read_toml` from shared.
-2. **Task 12: Agent voice out.** Piper voice + sentence chunker + interruptible player.
-   - Voice model: `C:\Users\patel\Hail mary\backend\models\jarvis-high.onnx` (+ `.onnx.json`). Not in git (too big): copy it to `agent/models/`.
-   - Reuse from `C:\Users\patel\New folder\anexis_voice`: `speech.py` TextToSpeech (lines 73–117), `audio.py` Player (39–110), `text.py` chunkers.
-   - Deps: piper-tts, onnxruntime-gpu, soxr, sounddevice.
-3. **Task 13: Agent voice in.** Mic, wake word ("hey jarvis"), VAD, turn end, speech-to-text (faster-whisper), voice loop, `scripts/latency.py`.
-   `silero_vad.onnx` and `smart-turn-v3.2-cpu.onnx` are in the same Hail mary models folder.
-4. **Task 14: Deploy.** `vps-install.sh` (prints the setup token), Caddyfile (cap request body size), `jarvis-core.service` (`Restart=always`), `install-pc.ps1`, README.
-5. **Fix before calling Phase 1 done:** `DeviceHello.key` should be `Field(repr=False)` so the key never shows in logs. Other small deferred items are listed in `docs/build-log.md`.
-6. **Whole-build review**, then the owner's night-one check on real hardware (VPS install + talking to it).
+1. **Install it** (README.md): VPS first (`sudo bash deploy/vps-install.sh <domain>`, then `/setup`, then
+   `pair.sh pc pc` and `pair.sh lenovo lenovo`), then the PC (`deploy\install-pc.ps1`), then the Lenovo
+   (`install-pc.ps1 -Role lenovo -ModelsFrom <copy of agent\models>`).
+   `install-pc.ps1` has not been run on Windows yet: if it trips, the error says where.
+2. **Night-one check** (README "Night-one check", plan Task 14 Step 3). When all six pass, tag `p1-done`.
+3. If latency is over 1500 ms: the brain answers in one non-streamed call per round (ruling R6); streaming the
+   final round is the first thing to try.
+4. Then Phase 2 (listening that doesn't miss: voiceprint, PC echo cancelling so talking over him works on
+   speakers, noise suppression, Lenovo handoff polish). Write its plan first.
+
+Small deferred items are listed in `docs/build-log.md`.
 
 ## Working on it from another machine
 

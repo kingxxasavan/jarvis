@@ -14,7 +14,7 @@ watches his room, briefs him like in Iron Man, and shows everything on a cinemat
 | All phases | `docs/superpowers/plans/2026-12-06-jarvis-master-plan.md` |
 | Phase 1 task plan | `docs/superpowers/plans/2026-12-06-jarvis-p1-foundation-voice.md` |
 | What's built / what's left | `NEXT-STEPS.md` |
-| Every build ruling (R1–R36), deferred fixes | `docs/build-log.md` |
+| Every build ruling (R1–R53), deferred fixes | `docs/build-log.md` |
 | Rules the builders followed | `docs/build-process/` |
 | Everything about Savan (people, school, routine, room, taste) | `memory/memory-pack/` and `memory/savan-memory.md` |
 | GUI mockups | `ui/design/build-and-briefing-v1.html`, `-v2.html` (v2 approved) |
@@ -179,7 +179,7 @@ The design doc sections are given in brackets. Phases are in the appendix.
 | 6 Dec | Build Phase 1 with subagents (subagent-driven) | Savan |
 | 7 Dec | Stay in the session folder, keep the v2 GUI, build Phase 1 | Savan |
 | 7 Dec | Move everything to GitHub kingxxasavan/jarvis, replacing the old code | Savan |
-| 6–7 Dec | Build rulings R1–R36 (technical) | Claude; see `docs/build-log.md` |
+| 6–7 Dec | Build rulings R1–R53 (technical) | Claude; see `docs/build-log.md` |
 
 ## 9. Open questions
 
@@ -191,7 +191,7 @@ The design doc sections are given in brackets. Phases are in the appendix.
 
 ## 10. How to keep building
 
-1. Read `NEXT-STEPS.md`. Next up: review Task 11, then Tasks 12–14 of the Phase 1 plan, then a whole-build review.
+1. Read `NEXT-STEPS.md`. Phase 1 code is done: next is installing it (README.md) and the night-one check, then the Phase 2 plan.
 2. Each task follows the Phase 1 plan: write the failing test, make it pass, commit. A fresh reviewer checks each
    task against the plan and `docs/build-process/constraints.md`.
 3. Run tests with `uv run pytest -m "not hardware" -q`.
