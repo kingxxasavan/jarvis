@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Jarvis setup</title><style>body{background:#000;color:#00e5ff;font-family:monospace;margin:2rem}input,button{background:#000;color:#00e5ff;border:1px solid #00e5ff;padding:.4rem;margin:.2rem 0}.err{color:#ff5370}pre,code{color:#00e5ff}</style></head>
+<body>
+<h1>Jarvis setup</h1>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+{% if stage == "form" %}
+<form method="post" action="/setup">
+<label>Setup token (from the setup-token file on the server)<br><input type="password" name="token" required></label><br>
+<label>Password (12 characters or more)<br><input type="password" name="password" autocomplete="new-password" required></label><br>
+<label>Repeat password<br><input type="password" name="password2" autocomplete="new-password" required></label><br>
+<label>Ollama API key (optional)<br><input type="password" name="ollama_key" autocomplete="off"></label><br>
+<label>NVIDIA API key (optional)<br><input type="password" name="nvidia_key" autocomplete="off"></label><br>
+<button type="submit">Continue</button>
+</form>
+{% elif stage == "qr" %}
+<p>Scan this code with your authenticator app, then enter the six digit code it shows.</p>
+<div>{{ qr | safe }}</div>
+<p>Or type the key by hand: <code id="seed">{{ seed }}</code></p>
+<form method="post" action="/setup/confirm">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Code<br><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label><br>
+<button type="submit">Finish setup</button>
+</form>
+{% else %}
+<p>Done. Restarting.</p>
+{% endif %}
+</body></html>

@@ -11,8 +11,6 @@ from jarvis_shared.config import ConfigError, Secrets, load_secrets, load_settin
 from jarvis_core.app import create_app
 from jarvis_core.notices import NoticeBoard
 
-NOT_SET_UP = "I'm not set up yet, sir. Open the setup page."
-
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="jarvis_core")
@@ -25,17 +23,23 @@ def main(argv: list[str] | None = None) -> None:
         if args.secrets.exists():
             secrets = load_secrets(args.secrets)
         else:
-            secrets = Secrets()
-            notices.post(NOT_SET_UP, "warn", speak=False)
+            secrets = Secrets()  # create_app posts the "not set up" notice
     except ConfigError as exc:
         print(exc.spoken)
         sys.exit(1)
-    app = create_app(settings, secrets, notices=notices)
-    uvicorn.run(
+    server: uvicorn.Server | None = None
+
+    def restart() -> None:  # the service manager starts the process again
+        if server is not None:
+            server.should_exit = True
+
+    app = create_app(settings, secrets, notices=notices, secrets_path=args.secrets, restart=restart)
+    server = uvicorn.Server(uvicorn.Config(
         app, host=settings.server.host, port=settings.server.port,
         ws_max_size=64 * 1024,  # protocol frames are tiny; caps pre-auth memory use
         ws_ping_interval=5, ws_ping_timeout=5,  # a vanished PC frees the voice within ~10 s
-    )
+    ))
+    server.run()
 
 
 if __name__ == "__main__":

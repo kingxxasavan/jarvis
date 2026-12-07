@@ -1,5 +1,6 @@
 import asyncio
 import time
+import types
 
 import pytest
 from jarvis_shared import protocol as p
@@ -51,13 +52,14 @@ def board():
 
 
 @pytest.fixture
-def client(brain, board):
+def client(brain, board, tmp_path):
     from pydantic import SecretStr
 
-    secrets = Secrets(device_keys={k: SecretStr(v) for k, v in KEYS.items()})
+    secrets = Secrets(
+        device_keys={k: SecretStr(v) for k, v in KEYS.items()}, web_password_hash="set")
     app = create_app(
         Settings(), secrets, brain=brain, store=object(), gateway=FakeGateway(),
-        notices=board, hello_timeout_s=0.3,
+        notices=board, hello_timeout_s=0.3, setup_token_path=tmp_path / "setup-token",
     )
     with TestClient(app) as c:
         yield c
@@ -202,7 +204,8 @@ def test_startup_failures_post_notices_and_server_still_starts(tmp_path):
     settings = Settings(memory=MemorySettings(
         db_path=str(tmp_path / "m.sqlite"), pack_dir=str(tmp_path / "missing")))
     board = NoticeBoard()
-    with TestClient(create_app(settings, Secrets(), notices=board)) as c:
+    with TestClient(create_app(
+        settings, Secrets(), notices=board, setup_token_path=tmp_path / "setup-token")) as c:
         assert c.get("/health").status_code == 200
     errors = [n for n in board.recent() if n.level == "error"]
     assert len(errors) == 1 and errors[0].text.startswith("Memory pack import failed") and errors[0].speak
@@ -223,7 +226,9 @@ def test_uvicorn_gets_ws_limits(monkeypatch, tmp_path):
     from jarvis_core import __main__ as entry
 
     calls = []
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.append(kw))
+    monkeypatch.setattr(uvicorn, "Config", lambda app, **kw: calls.append(kw) or object())
+    monkeypatch.setattr(uvicorn, "Server", lambda config: types.SimpleNamespace(
+        run=lambda: None, should_exit=False))
     monkeypatch.chdir(tmp_path)
     (tmp_path / "settings.toml").write_text("[server]\nport = 9\n")
     entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
@@ -305,3 +310,82 @@ def test_later_garbage_keeps_connection(client):
         ws.send_text(utt("pc1", "still here"))
         msgs = collect_until_final(ws)
     assert msgs[0].text == "Re still here one."
+
+
+def test_flush_pending_overlapping_flushes_deliver_each_notice_once():
+    from jarvis_core.devices import DeviceHub
+
+    class Ws:
+        def __init__(self):
+            self.sent = []
+
+        async def send_text(self, text):
+            await asyncio.sleep(0)
+            self.sent.append(text)
+
+    async def run():
+        hub, ws = DeviceHub(None), Ws()
+        hub.register("pc1", "pc", ws)
+        for i in range(3):
+            hub._pending.append(p.Notice(text=f"n{i}", level="info", speak=True))
+        await asyncio.gather(hub._flush_pending("pc1"), hub._flush_pending("pc1"))
+        return [p.parse(t).text for t in ws.sent], len(hub._pending)
+
+    sent, left = asyncio.run(run())
+    assert sorted(sent) == ["n0", "n1", "n2"] and left == 0
+
+
+def test_flush_pending_send_failure_requeues_notice_in_order():
+    from jarvis_core.devices import DeviceHub
+
+    class Dead:
+        async def send_text(self, text):
+            raise RuntimeError("closed")
+
+    async def run():
+        hub = DeviceHub(None)
+        hub.register("pc1", "pc", Dead())
+        for i in range(2):
+            hub._pending.append(p.Notice(text=f"n{i}", level="info", speak=True))
+        await hub._flush_pending("pc1")
+        return [n.text for n in hub._pending]
+
+    assert asyncio.run(run()) == ["n0", "n1"]
+
+
+def test_attach_failure_still_unregisters_device(client, monkeypatch):
+    from jarvis_core.devices import DeviceHub
+
+    async def boom(self, *a, **k):
+        raise RuntimeError("attach failed")
+
+    monkeypatch.setattr(DeviceHub, "attach", boom)
+    with pytest.raises(RuntimeError):
+        with client.websocket_connect("/ws/device") as ws:
+            hello(ws, "pc1", "pc")
+            ws.receive_text()
+    assert client.get("/health").json()["devices"] == []
+
+
+def test_owner_change_cancel_targets_only_the_device_that_lost_the_voice():
+    from jarvis_core.devices import DeviceHub
+
+    class Ws:
+        async def send_text(self, text):
+            pass
+
+    async def run():
+        hub = DeviceHub(None)
+        hub.register("len1", "lenovo", Ws())
+        hub._reply_info = ("r1", "u1", "len1")
+        calls = []
+
+        async def spy(**kw):
+            calls.append(kw)
+
+        hub._cancel_reply = spy
+        hub.register("pc1", "pc", Ws())
+        await hub.announce("len1", exclude="pc1")
+        return calls
+
+    assert asyncio.run(run()) == [{"notify": True, "only_device": "len1"}]

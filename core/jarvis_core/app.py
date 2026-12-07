@@ -5,6 +5,8 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from jarvis_core.memory.retrieve import warm_embeddings
 from jarvis_core.memory.store import MemoryStore
 from jarvis_core.notices import NoticeBoard
 from jarvis_core.tools import ToolRegistry, register_core_tools
+from jarvis_core.web import NOT_SET_UP, ensure_setup_token, make_router
 
 log = logging.getLogger(__name__)
 PERSONA = Path(__file__).parent / "persona.md"
@@ -37,6 +40,10 @@ def create_app(
     gateway=None,
     notices: NoticeBoard | None = None,
     hello_timeout_s: float = 10.0,
+    secrets_path: Path = Path("secrets.toml"),
+    setup_token_path: Path | None = None,
+    restart: Callable[[], None] | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     notices = notices or NoticeBoard()
     built_gateway, built_store = gateway is None, store is None
@@ -49,6 +56,8 @@ def create_app(
         register_core_tools(registry, store, gateway)
         brain = Brain(gateway, store, registry, persona_path=PERSONA)
     hub = DeviceHub(brain)
+    if setup_token_path is None:
+        setup_token_path = Path(settings.memory.db_path).parent / "setup-token"
     notice_queue = notices.subscribe()
 
     async def pump_notices() -> None:
@@ -56,6 +65,12 @@ def create_app(
             await hub.deliver_notice(await notice_queue.get())
 
     async def startup_work() -> asyncio.Task | None:
+        if not secrets.web_password_hash:
+            try:
+                ensure_setup_token(setup_token_path)
+                notices.post(NOT_SET_UP, "warn", speak=True)
+            except OSError as exc:
+                notices.post(f"Setup token could not be created: {redact(str(exc))}", "error", speak=True)
         if built_store:
             try:
                 import_pack(store, Path(settings.memory.pack_dir))
@@ -96,8 +111,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan)
     app.state.hub, app.state.notices = hub, notices
 
-    @app.get("/health")
-    async def health() -> dict:
+    def health_data() -> dict:
         status = getattr(gateway, "provider_status", None)
         count = getattr(store, "fact_count", None)
         return {
@@ -106,6 +120,15 @@ def create_app(
             "devices": hub.snapshot(),
             "voice": hub.voice_role(),
         }
+
+    @app.get("/health")
+    async def health() -> dict:
+        return health_data()
+
+    app.include_router(make_router(
+        secrets=secrets, secrets_path=secrets_path, setup_token_path=setup_token_path,
+        restart=restart, clock=clock, notices=notices, health=health_data,
+    ))
 
     @app.websocket("/ws/device")
     async def device_ws(ws: WebSocket) -> None:
@@ -126,9 +149,9 @@ def create_app(
             return
         device_id = hello.device_id
         previous, replaced = hub.register(device_id, hello.role, ws)
-        await hub.send(device_id, p.HelloAck(ok=True, voice_active=hub.voice_owner() == device_id))
-        await hub.attach(device_id, previous, replaced)
         try:
+            await hub.send(device_id, p.HelloAck(ok=True, voice_active=hub.voice_owner() == device_id))
+            await hub.attach(device_id, previous, replaced)
             while True:
                 raw = await _receive_text(ws)
                 try:

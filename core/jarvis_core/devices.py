@@ -79,7 +79,7 @@ class DeviceHub:
         owner = self.voice_owner()
         if owner != previous:
             if self._reply_info and self._reply_info[2] != owner:
-                await self._cancel_reply(notify=True)
+                await self._cancel_reply(notify=True, only_device=self._reply_info[2])
             for device_id in list(self._devices):
                 if device_id != exclude:
                     await self.send(device_id, p.VoiceRole(active=device_id == owner))
@@ -106,10 +106,10 @@ class DeviceHub:
 
     async def _flush_pending(self, owner: str | None) -> None:
         while owner is not None and self._pending:
-            notice = self._pending[0]
+            notice = self._pending.popleft()  # take it first so overlapping flushes cannot double-send
             if not await self.send(owner, notice):
+                self._pending.appendleft(notice)
                 return
-            self._pending.popleft()
 
     # ---- replies --------------------------------------------------------
     async def on_utterance(self, device_id: str, ws: WebSocket, u: p.Utterance) -> None:
