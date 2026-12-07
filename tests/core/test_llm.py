@@ -300,3 +300,16 @@ def test_embed_model_is_first_usable_embed_entry():
     assert gw.embed_model() == "ollama:e2"
     gw, _ = make(lambda r: ok(), chains={"fast": ["ollama:a"]})
     assert gw.embed_model() is None
+
+
+async def test_provider_status_reflects_last_validate():
+    def h(req):
+        if req.url.host == "o.test":
+            return httpx.Response(200, json={"data": [{"id": "a"}]})
+        raise httpx.ConnectError("down")
+    gw, _ = make(h)
+    assert gw.provider_status() == {"ollama": "unverified", "nvidia": "unverified"}
+    await gw.validate()
+    assert gw.provider_status() == {"ollama": "ok", "nvidia": "unverified"}
+    gw2, _ = make(h, secrets=Secrets(ollama_api_key=KEY))
+    assert gw2.provider_status()["nvidia"] == "no key"

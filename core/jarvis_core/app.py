@@ -1,0 +1,153 @@
+"""The core server: /health and the device WebSocket."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket
+from jarvis_shared import protocol as p
+from jarvis_shared.config import Secrets, Settings
+from jarvis_shared.redact import redact
+from starlette.websockets import WebSocketDisconnect
+
+from jarvis_core.brain import Brain
+from jarvis_core.devices import DeviceHub
+from jarvis_core.llm import Gateway
+from jarvis_core.memory.pack_import import import_pack
+from jarvis_core.memory.retrieve import warm_embeddings
+from jarvis_core.memory.store import MemoryStore
+from jarvis_core.notices import NoticeBoard
+from jarvis_core.tools import ToolRegistry, register_core_tools
+
+log = logging.getLogger(__name__)
+PERSONA = Path(__file__).parent / "persona.md"
+CLOSE_BAD_HELLO, CLOSE_BAD_KEY, CLOSE_REPLACED = 4400, 4401, 4409
+
+
+def create_app(
+    settings: Settings,
+    secrets: Secrets,
+    *,
+    brain=None,
+    store=None,
+    gateway=None,
+    notices: NoticeBoard | None = None,
+    hello_timeout_s: float = 10.0,
+) -> FastAPI:
+    notices = notices or NoticeBoard()
+    built_gateway, built_store = gateway is None, store is None
+    if gateway is None:
+        gateway = Gateway(settings, secrets, notices)
+    if store is None:
+        store = MemoryStore(Path(settings.memory.db_path))
+    if brain is None:
+        registry = ToolRegistry()
+        register_core_tools(registry, store, gateway)
+        brain = Brain(gateway, store, registry, persona_path=PERSONA)
+    hub = DeviceHub(brain)
+    notice_queue = notices.subscribe()
+
+    async def pump_notices() -> None:
+        while True:
+            await hub.deliver_notice(await notice_queue.get())
+
+    async def startup_work() -> asyncio.Task | None:
+        if built_store:
+            try:
+                import_pack(store, Path(settings.memory.pack_dir))
+            except Exception as exc:
+                notices.post(f"Memory pack import failed: {redact(str(exc))}", "error", speak=False)
+        if built_gateway:
+            try:
+                await gateway.validate()
+            except Exception as exc:
+                notices.post(f"Model check failed: {redact(str(exc))}", "error", speak=False)
+        if not (built_gateway and built_store):
+            return None
+
+        async def warm() -> None:
+            try:
+                await warm_embeddings(store, gateway)
+            except Exception as exc:
+                notices.post(f"Memory embedding warm-up failed: {redact(str(exc))}", "warn")
+
+        return asyncio.create_task(warm())
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        pump = asyncio.create_task(pump_notices())
+        warm_task = await startup_work()
+        try:
+            yield
+        finally:
+            for t in (pump, warm_task):
+                if t is not None:
+                    t.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await t
+            await hub.shutdown()
+            if built_gateway:
+                await gateway.aclose()
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.hub, app.state.notices = hub, notices
+
+    @app.get("/health")
+    async def health() -> dict:
+        status = getattr(gateway, "provider_status", None)
+        count = getattr(store, "fact_count", None)
+        return {
+            "providers": status() if status else {},
+            "facts": count() if count else 0,
+            "devices": hub.snapshot(),
+            "voice": hub.voice_role(),
+        }
+
+    @app.websocket("/ws/device")
+    async def device_ws(ws: WebSocket) -> None:
+        await ws.accept()
+        try:
+            hello = p.parse(await asyncio.wait_for(ws.receive_text(), hello_timeout_s))
+            if not isinstance(hello, p.DeviceHello):
+                raise p.ProtocolError("expected hello")
+        except (TimeoutError, p.ProtocolError, WebSocketDisconnect):
+            await _close(ws, CLOSE_BAD_HELLO)
+            return
+        expected = secrets.device_keys.get(hello.device_id)
+        real = expected.get_secret_value() if expected is not None else ""
+        if expected is None or not hmac.compare_digest(hello.key.encode(), real.encode()):
+            log.info("rejected device %r", hello.device_id)
+            await _close(ws, CLOSE_BAD_KEY)
+            return
+        device_id = hello.device_id
+        previous = await hub.register(device_id, hello.role, ws)
+        await hub.send(device_id, p.HelloAck(ok=True, voice_active=hub.voice_owner() == device_id))
+        await hub.announce(previous, exclude=device_id)
+        try:
+            while True:
+                try:
+                    msg = p.parse(await ws.receive_text())
+                except p.ProtocolError as exc:
+                    log.warning("bad message from %s: %s", device_id, exc)
+                    continue
+                if isinstance(msg, p.Utterance):
+                    await hub.on_utterance(device_id, msg)
+                elif isinstance(msg, p.Interrupt):
+                    await hub.on_interrupt(msg)
+        except WebSocketDisconnect:
+            pass
+        except RuntimeError:  # socket closed under us (replaced)
+            pass
+        finally:
+            await hub.unregister(device_id, ws)
+
+    return app
+
+
+async def _close(ws: WebSocket, code: int) -> None:
+    with contextlib.suppress(Exception):
+        await ws.close(code=code)

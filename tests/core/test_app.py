@@ -1,0 +1,208 @@
+import asyncio
+import time
+
+import pytest
+from jarvis_shared import protocol as p
+from jarvis_shared.config import Secrets, Settings
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from jarvis_core.app import create_app
+from jarvis_core.notices import NoticeBoard
+
+KEYS = {"pc1": "pc-secret", "len1": "len-secret"}
+
+
+class FakeBrain:
+    def __init__(self):
+        self.calls: list[str] = []
+        self.cancelled = 0
+        self.finished_slow = False
+
+    async def respond(self, text, session, *, device):
+        self.calls.append(text)
+        if text.startswith("slow"):
+            yield "first."
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+            self.finished_slow = True
+            yield "never."
+        else:
+            yield f"Re {text} one."
+            yield f"Re {text} two."
+
+
+class FakeGateway:
+    def provider_status(self):
+        return {"ollama": "ok", "nvidia": "no key"}
+
+
+@pytest.fixture
+def brain():
+    return FakeBrain()
+
+
+@pytest.fixture
+def board():
+    return NoticeBoard()
+
+
+@pytest.fixture
+def client(brain, board):
+    from pydantic import SecretStr
+
+    secrets = Secrets(device_keys={k: SecretStr(v) for k, v in KEYS.items()})
+    app = create_app(
+        Settings(), secrets, brain=brain, store=object(), gateway=FakeGateway(),
+        notices=board, hello_timeout_s=0.3,
+    )
+    with TestClient(app) as c:
+        yield c
+
+
+def hello(ws, device_id, role, key=None):
+    ws.send_text(p.dump(p.DeviceHello(device_id=device_id, role=role, key=key or KEYS[device_id])))
+    return p.parse(ws.receive_text())
+
+
+def utt(device_id, text, uid="u1"):
+    return p.dump(p.Utterance(device_id=device_id, utterance_id=uid, text=text, wake=True, ended_at=0.0))
+
+
+def collect_until_final(ws):
+    out = []
+    while True:
+        m = p.parse(ws.receive_text())
+        out.append(m)
+        if isinstance(m, p.ReplyChunk) and m.final:
+            return out
+
+
+def test_wrong_key_closes_4401(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ws.send_text(p.dump(p.DeviceHello(device_id="pc1", role="pc", key="nope")))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4401
+
+
+def test_unknown_device_closes_4401(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ws.send_text(p.dump(p.DeviceHello(device_id="ghost", role="pc", key="x")))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4401
+
+
+def test_hello_timeout_closes_4400(client):
+    with client.websocket_connect("/ws/device") as ws:
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4400
+
+
+def test_good_hello_acks(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ack = hello(ws, "pc1", "pc")
+    assert isinstance(ack, p.HelloAck) and ack.ok and ack.voice_active
+
+
+def test_utterance_gets_chunks_ending_final(client, brain):
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "pc1", "pc")
+        ws.send_text(utt("pc1", "hello"))
+        msgs = collect_until_final(ws)
+    assert [m.text for m in msgs] == ["Re hello one.", "Re hello two.", ""]
+    assert [m.final for m in msgs] == [False, False, True]
+    assert len({m.reply_id for m in msgs}) == 1 and all(m.utterance_id == "u1" for m in msgs)
+
+
+def test_interrupt_cancels_reply(client, brain):
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "pc1", "pc")
+        ws.send_text(utt("pc1", "slow"))
+        first = p.parse(ws.receive_text())
+        assert first.text == "first." and not first.final
+        ws.send_text(p.dump(p.Interrupt(device_id="pc1", reply_id="other")))  # ignored
+        ws.send_text(p.dump(p.Interrupt(device_id="pc1", reply_id=first.reply_id)))
+        last = p.parse(ws.receive_text())
+    assert last.final and last.text == "" and last.reply_id == first.reply_id
+    assert brain.cancelled == 1 and not brain.finished_slow
+
+
+def test_newer_utterance_cancels_running_reply(client, brain):
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "pc1", "pc")
+        ws.send_text(utt("pc1", "slow", "u1"))
+        first = p.parse(ws.receive_text())
+        ws.send_text(utt("pc1", "next", "u2"))
+        closing = p.parse(ws.receive_text())
+        rest = collect_until_final(ws)
+    assert closing.final and closing.text == "" and closing.reply_id == first.reply_id
+    assert rest[0].utterance_id == "u2" and rest[0].reply_id != first.reply_id
+    assert brain.cancelled == 1
+
+
+def test_voice_role_handoff(client):
+    with client.websocket_connect("/ws/device") as len_ws:
+        assert hello(len_ws, "len1", "lenovo").voice_active
+        with client.websocket_connect("/ws/device") as pc_ws:
+            assert hello(pc_ws, "pc1", "pc").voice_active
+            assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=False)
+        assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=True)
+
+
+def test_non_owner_utterance_ignored(client, brain):
+    with client.websocket_connect("/ws/device") as pc_ws, client.websocket_connect("/ws/device") as len_ws:
+        hello(len_ws, "len1", "lenovo")
+        hello(pc_ws, "pc1", "pc")
+        assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=False)
+        len_ws.send_text(utt("len1", "from lenovo"))
+        time.sleep(0.2)
+        pc_ws.send_text(utt("pc1", "from pc"))
+        collect_until_final(pc_ws)
+    assert brain.calls == ["from pc"]
+
+
+def test_same_device_reconnect_replaces_old(client):
+    with client.websocket_connect("/ws/device") as old:
+        hello(old, "pc1", "pc")
+        with client.websocket_connect("/ws/device") as new:
+            assert hello(new, "pc1", "pc").ok
+            with pytest.raises(WebSocketDisconnect) as e:
+                old.receive_text()
+            assert e.value.code == 4409
+            assert [d["id"] for d in client.get("/health").json()["devices"]] == ["pc1"]
+
+
+def test_spoken_notice_reaches_voice_owner(client, board):
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "pc1", "pc")
+        client.portal.call(lambda: board.post("quiet one", "info", speak=False))
+        client.portal.call(lambda: board.post("The nvidia key was refused, sir.", "error", speak=True))
+        m = p.parse(ws.receive_text())
+    assert m == p.Notice(text="The nvidia key was refused, sir.", level="error", speak=True)
+
+
+def test_health_lists_devices(client):
+    h = client.get("/health").json()
+    assert h["devices"] == [] and h["voice"] is None and h["providers"]["ollama"] == "ok"
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "len1", "lenovo")
+        h = client.get("/health").json()
+        assert h["devices"] == [{"id": "len1", "role": "lenovo"}] and h["voice"] == "lenovo"
+
+
+def test_startup_failures_post_notices_and_server_still_starts(tmp_path):
+    from jarvis_shared.config import MemorySettings
+
+    settings = Settings(memory=MemorySettings(
+        db_path=str(tmp_path / "m.sqlite"), pack_dir=str(tmp_path / "missing")))
+    board = NoticeBoard()
+    with TestClient(create_app(settings, Secrets(), notices=board)) as c:
+        assert c.get("/health").status_code == 200
+    errors = [n for n in board.recent() if n.level == "error"]
+    assert len(errors) == 1 and errors[0].text.startswith("Memory pack import failed") and not errors[0].speak

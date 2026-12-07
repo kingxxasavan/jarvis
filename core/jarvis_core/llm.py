@@ -106,6 +106,7 @@ class Gateway:
         self._clients: dict[str, httpx.AsyncClient] = {}
         self._cooldown_until: dict[ModelRef, float] = {}
         self._validated: dict[str, list[ModelRef]] | None = None
+        self._status: dict[str, str] = {}
 
     # ---- plumbing -------------------------------------------------------
     def _key(self, provider: str) -> str | None:
@@ -204,6 +205,16 @@ class Gateway:
         raise self._give_up(errors)
 
     # ---- public API -----------------------------------------------------
+    def provider_status(self) -> dict[str, str]:
+        """Per provider: "ok" | "no key" | "unverified" | "error", from the last validate()."""
+        out = {}
+        for provider in self._settings.providers:
+            if not self._key(provider):
+                out[provider] = "no key"
+            else:
+                out[provider] = self._status.get(provider, "unverified")
+        return out
+
     async def validate(self) -> dict[str, list[ModelRef]]:
         chains = {
             name: [ModelRef.parse(m) for m in models]
@@ -224,9 +235,12 @@ class Gateway:
                     "models", headers=self._headers(provider), timeout=self._chat_timeout("fast")
                 )
                 if resp.status_code >= 400:
+                    self._status[provider] = "error"
                     raise httpx.HTTPError(f"HTTP {resp.status_code}")
                 listed[provider] = {item["id"] for item in resp.json()["data"]}
+                self._status[provider] = "ok"
             except Exception as exc:  # can't verify: keep entries
+                self._status.setdefault(provider, "unverified")
                 detail = redact(f"{type(exc).__name__}: {exc}")
                 self.notices.post(f"Could not check {provider} models ({detail}), sir.", "warn")
                 listed[provider] = None

@@ -13,7 +13,11 @@ jarvis-core = { workspace = true }
 jarvis-agent = { workspace = true }
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+dev = [
+    "httpx2>=2.18.0",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
