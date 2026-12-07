@@ -46,8 +46,14 @@ devkey="$(runuser -u jarvis -- "$APP/.venv/bin/python" -m jarvis_core.pair "$ROL
   --secrets "$APP/secrets.toml" --quiet)"
 systemctl restart jarvis-core
 note "Jarvis restarted with the $ROLE's device key."
-if sshd -T 2>/dev/null | grep -qiE '^allowtcpforwarding (no|remote)$'; then
+sshd_conf="$(sshd -T 2>/dev/null || true)"
+if grep -qiE '^allowtcpforwarding (no|remote)$' <<<"$sshd_conf"; then
   note "WARNING: this server's SSH has TCP forwarding switched off, so the tunnel can't open."
   note "         Set 'AllowTcpForwarding yes' in /etc/ssh/sshd_config, then: systemctl restart ssh"
+fi
+if grep -qiE '^allow(users|groups) ' <<<"$sshd_conf" \
+    && ! grep -qiE "^allowusers (.* )?$TUNNEL_USER( |$)" <<<"$sshd_conf"; then
+  note "WARNING: this server's SSH only lets some users in (AllowUsers/AllowGroups), so the tunnel"
+  note "         can't log in. Add $TUNNEL_USER to AllowUsers in /etc/ssh/sshd_config, then: systemctl restart ssh"
 fi
 printf '%s\n' "$devkey"

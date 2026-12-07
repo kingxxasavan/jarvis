@@ -145,7 +145,8 @@ def stub(dir: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def test_add_device_flow(tmp_path):
+def add_device_setup(tmp_path, sshd_says: str):
+    """add-device.sh with stand-ins for the system tools; sshd -T prints `sshd_says`."""
     app, home, bin_, log = tmp_path / "opt", tmp_path / "tunnel", tmp_path / "bin", tmp_path / "log"
     shutil.copytree(ROOT / "server", app / "server")
     bin_.mkdir()
@@ -155,9 +156,14 @@ def test_add_device_flow(tmp_path):
     stub(bin_, "usermod", f'echo "usermod $*" >> {log}')
     stub(bin_, "runuser", 'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"')
     stub(bin_, "systemctl", f'echo "systemctl $*" >> {log}')
-    stub(bin_, "sshd", 'echo "allowtcpforwarding no"')
+    stub(bin_, "sshd", f"printf '%s\\n' '{sshd_says}'")
     stub(bin_, "chown", "exit 0")
     env = {"PATH": f"{bin_}:/usr/bin:/bin", "JARVIS_APP": str(app), "JARVIS_TUNNEL_HOME": str(home)}
+    return app, home, log, env
+
+
+def test_add_device_flow(tmp_path):
+    app, home, log, env = add_device_setup(tmp_path, "allowtcpforwarding no")
     stdin = KEY + " savan@PC\r\n" + pack_b64(tmp_path, {"memory-pack/pack.json": "{}"})
     out = subprocess.run(["bash", str(app / "server/add-device.sh"), "pc"], input=stdin,
                          capture_output=True, text=True, env=env)
@@ -175,6 +181,17 @@ def test_add_device_flow(tmp_path):
     assert bad.returncode != 0 and bad.stdout == ""
     assert subprocess.run(["bash", str(app / "server/add-device.sh"), "desktop"], input=KEY,
                           capture_output=True, text=True, env=env).returncode != 0
+
+
+def test_add_device_warns_when_sshd_only_lets_some_users_in(tmp_path):
+    # AllowUsers/AllowGroups without jarvistunnel: the tunnel would only ever get "Permission denied".
+    for says, warned in (("allowusers root", True), ("allowgroups sudo", True),
+                         ("allowusers root jarvistunnel", False), ("allowtcpforwarding yes", False)):
+        app, _home, _log, env = add_device_setup(tmp_path / says.replace(" ", "_"), says)
+        out = subprocess.run(["bash", str(app / "server/add-device.sh"), "pc"], input=KEY + "\n",
+                             capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and out.stdout == "DEVKEY-123\n", out.stderr
+        assert ("jarvistunnel" in out.stderr and "AllowUsers" in out.stderr) == warned, (says, out.stderr)
 
 
 def test_install_has_no_website_steps():
