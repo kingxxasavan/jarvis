@@ -2,6 +2,8 @@
 
 --no-voice runs only the link (prints what the core sends). --latency N measures the time from
 the end of his speech to Jarvis's first sound over N requests, then prints the median.
+Install helpers: --fetch-models downloads the wake word models, --check loads every voice model
+and says a line, --log-file sends all output to a file (the logon task has no console).
 """
 from __future__ import annotations
 
@@ -20,6 +22,8 @@ from jarvis_shared.config import ConfigError
 
 log = logging.getLogger("jarvis_agent")
 
+READY_LINE = "All systems ready, sir."
+LOG_MAX_BYTES = 5_000_000
 PIPER = "jarvis-high.onnx"
 WAKE_DIR = "openwakeword"
 WAKE_FILES = ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")
@@ -54,7 +58,7 @@ def voice_files(models_dir: Path) -> VoiceFiles:
     return VoiceFiles(
         piper=d / PIPER, wake_dir=d / WAKE_DIR, custom_wake=opt("jarvis.onnx"),
         vad=opt("silero_vad.onnx"), turn=opt("smart-turn-v3.2-cpu.onnx"),
-        whisper=str(whisper) if whisper.is_dir() else "large-v3-turbo",
+        whisper=str(whisper) if (whisper / "model.bin").exists() else "large-v3-turbo",
     )
 
 
@@ -86,6 +90,23 @@ def build_voice(cfg: AgentConfig):
     return listener, voice, player
 
 
+def fetch_models(models_dir: Path, download=None) -> None:
+    """Download openWakeWord's "hey jarvis" and its feature models (from its GitHub releases)."""
+    if download is None:
+        from openwakeword.utils import download_models as download
+    download(["hey_jarvis_v0.1"], target_directory=str(Path(models_dir) / WAKE_DIR))
+
+
+def check(cfg: AgentConfig, build=build_voice) -> str:
+    """Load every voice model and say one line: proves the mic models, voice and speaker work."""
+    _listener, voice, player = build(cfg)
+    audio, rate = voice.synth(READY_LINE)
+    player.play(audio, rate)
+    player.wait_done(30)
+    player.close()
+    return f"voice: {voice.device}"
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="jarvis_agent")
     p.add_argument("--role", choices=["pc", "lenovo"], help="overrides the config's role")
@@ -93,7 +114,28 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--secrets", type=Path, default=Path("agent.secrets.toml"))
     p.add_argument("--no-voice", action="store_true", help="link only, no mic or speaker")
     p.add_argument("--latency", type=int, metavar="N", help="measure N requests, then exit")
+    p.add_argument("--fetch-models", action="store_true", help="download the wake word models")
+    p.add_argument("--check", action="store_true", help="load the voice models, say a line, exit")
+    p.add_argument("--log-file", type=Path, help="write all output here instead of the console")
     return p
+
+
+def _open_log(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+        path.replace(path.with_name(path.name + ".1"))
+    return open(path, "a", encoding="utf-8", buffering=1)
+
+
+def _helpers(args: argparse.Namespace) -> None:
+    cfg = (load_agent_config(args.config) if args.config.exists()
+           else AgentConfig.model_validate({"link": {"url": "wss://unset/ws/device"}}))
+    if args.fetch_models:
+        fetch_models(Path(cfg.voice.models_dir))
+        print("Wake word models downloaded.", flush=True)
+    if args.check:
+        print("Loading the voice models...", flush=True)
+        print(check(cfg), flush=True)
 
 
 async def _link_only(link: Link) -> None:
@@ -159,16 +201,28 @@ async def _amain(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = _parser().parse_args(argv)
+    saved = sys.stdout, sys.stderr
+    stream = _open_log(args.log_file) if args.log_file else None
+    if stream is not None:
+        sys.stdout = sys.stderr = stream  # pythonw has no console
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        asyncio.run(_amain(args))
+        if args.fetch_models or args.check:
+            _helpers(args)
+        else:
+            asyncio.run(_amain(args))
     except ConfigError as exc:
         print(exc.spoken, file=sys.stderr)
         print(str(exc), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         pass
+    finally:
+        if stream is not None:
+            sys.stdout, sys.stderr = saved
+            stream.close()
     return 0
 
 

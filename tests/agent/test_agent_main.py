@@ -45,6 +45,7 @@ def test_optional_models_used_when_present(tmp_path):
     for name in ("jarvis.onnx", "silero_vad.onnx", "smart-turn-v3.2-cpu.onnx"):
         (tmp_path / name).write_bytes(b"x")
     (tmp_path / "whisper-large-v3-turbo").mkdir()
+    (tmp_path / "whisper-large-v3-turbo" / "model.bin").write_bytes(b"x")
     f = voice_files(tmp_path)
     assert f.custom_wake == tmp_path / "jarvis.onnx"
     assert f.vad == tmp_path / "silero_vad.onnx"
@@ -55,3 +56,62 @@ def test_optional_models_used_when_present(tmp_path):
 def test_cli_flags():
     a = _parser().parse_args(["--role", "lenovo", "--no-voice", "--latency", "10"])
     assert a.role == "lenovo" and a.no_voice and a.latency == 10
+
+
+def test_log_file_gets_errors_when_there_is_no_console(tmp_path):
+    from jarvis_agent.__main__ import main
+
+    log = tmp_path / "logs" / "agent.log"
+    rc = main(["--config", str(tmp_path / "nope.toml"), "--log-file", str(log)])
+    assert rc == 1
+    assert "sir" in log.read_text()
+
+
+def test_fetch_models_downloads_hey_jarvis_into_the_models_folder(tmp_path):
+    from jarvis_agent.__main__ import fetch_models
+
+    calls = []
+    fetch_models(tmp_path, download=lambda names, target_directory: calls.append((names, target_directory)))
+    assert calls == [(["hey_jarvis_v0.1"], str(tmp_path / "openwakeword"))]
+
+
+def test_check_loads_the_voice_and_says_ready():
+    import numpy as np
+
+    from jarvis_agent.__main__ import READY_LINE, check
+    from jarvis_agent.config import AgentConfig
+
+    said, played = [], []
+
+    class Voice:
+        device = "cpu"
+
+        def synth(self, text):
+            said.append(text)
+            return np.ones(10, np.float32), 22050
+
+    class Player:
+        def play(self, a, r):
+            played.append(r)
+
+        def wait_done(self, timeout=None):
+            return True
+
+        def close(self):
+            pass
+
+    cfg = AgentConfig.model_validate({"link": {"url": "wss://x/ws/device"}})
+    report = check(cfg, build=lambda c: (object(), Voice(), Player()))
+    assert said == [READY_LINE] and played == [22050]
+    assert "voice: cpu" in report
+
+
+def test_cli_has_install_helpers():
+    a = _parser().parse_args(["--fetch-models", "--check", "--log-file", "x.log"])
+    assert a.fetch_models and a.check and str(a.log_file) == "x.log"
+
+
+def test_whisper_folder_that_is_not_a_faster_whisper_model_is_skipped(tmp_path):
+    _minimum(tmp_path)
+    (tmp_path / "whisper-large-v3-turbo").mkdir()  # e.g. a transformers copy, no model.bin
+    assert voice_files(tmp_path).whisper == "large-v3-turbo"

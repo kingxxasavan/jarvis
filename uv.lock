@@ -478,6 +478,8 @@ dependencies = [
     { name = "faster-whisper" },
     { name = "jarvis-shared" },
     { name = "numpy" },
+    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32'" },
+    { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32'" },
     { name = "onnxruntime" },
     { name = "openwakeword" },
     { name = "piper-tts" },
@@ -486,19 +488,13 @@ dependencies = [
     { name = "websockets" },
 ]
 
-[package.optional-dependencies]
-gpu = [
-    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32'" },
-    { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32'" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = ">=1.1" },
     { name = "jarvis-shared", editable = "shared" },
     { name = "numpy", specifier = ">=2" },
-    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32' and extra == 'gpu'", specifier = ">=12.4" },
-    { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32' and extra == 'gpu'", specifier = ">=9.1,<10" },
+    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32'", specifier = ">=12.4" },
+    { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32'", specifier = ">=9.1,<10" },
     { name = "onnxruntime", specifier = ">=1.20,<2" },
     { name = "openwakeword", specifier = "==0.6.0" },
     { name = "piper-tts", specifier = ">=1.3" },
@@ -506,7 +502,6 @@ requires-dist = [
     { name = "sounddevice", specifier = ">=0.5" },
     { name = "websockets", specifier = ">=17.4" },
 ]
-provides-extras = ["gpu"]
 
 [[package]]
 name = "jarvis-core"

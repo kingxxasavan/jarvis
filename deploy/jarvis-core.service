@@ -1,0 +1,33 @@
+[Unit]
+Description=Jarvis core (brain, memory, device hub, web login)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jarvis
+Group=jarvis
+WorkingDirectory=/opt/jarvis
+ExecStart=/opt/jarvis/.venv/bin/python -m jarvis_core
+# Always: setup and pairing restart the core on purpose (exit code 0).
+Restart=always
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+# Keep the 2 GB VPS safe: the core should sit well under 400 MB.
+MemoryHigh=450M
+MemoryMax=700M
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/jarvis
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
