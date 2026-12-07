@@ -25,17 +25,17 @@ Savan's personal Jarvis: a voice-first assistant spread over three machines (Ubu
 - Tests: `uv run pytest -m "not hardware" -q` (hardware tests need the PC's mic, speakers and GPU)
 - Core server: `uv run python -m jarvis_core`
 - PC agent: `uv run python -m jarvis_agent --role pc` (`--no-voice` link only, `--check` voice check)
-- Install: VPS `sudo bash server/install.sh` (installs and runs the terminal setup); PC `deploy\install-pc.ps1`; Lenovo `deploy\install-pc.ps1 -Role lenovo`
+- Install: VPS `sudo bash server/install.sh` (installs, asks only the AI keys); PC `deploy\install-pc.ps1` (asks the server IP and root password once, links over SSH); Lenovo `deploy\install-pc.ps1 -Role lenovo`
 
 ## Layout
 
 - `shared/jarvis_shared`: config, protocol, redaction, spoken-text helpers.
-- `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub, web login).
-- `agent/jarvis_agent`: Windows agent: link to the VPS, `voice/` (Piper, player), `audio/` (mic, wake word, VAD, turn end, whisper, listener), `voice_loop.py`.
-- `server/`: `install.sh` (install + terminal setup), `lib.sh` (its tested helpers), `pair.sh`, Caddyfile, systemd unit.
+- `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub; the web login is switched off: `[server] web = false`).
+- `agent/jarvis_agent`: Windows agent: link to the VPS through its SSH tunnel (`tunnel.py`), `voice/` (Piper, player), `audio/` (mic, wake word, VAD, turn end, whisper, listener), `voice_loop.py`.
+- `server/`: `install.sh` (install + AI keys), `add-device.sh` (the PC installer runs it over SSH: tunnel key, memory pack, device key), `lib.sh` (their tested helpers), systemd unit.
 - `deploy/`: `install-pc.ps1` (PC and Lenovo). Setup steps are in `README.md`.
 - `scripts/latency.py`: end of speech to first sound, 10 runs.
-- `memory/`: `build_pack.py`. The memory pack about Savan (`memory/memory-pack/`, `savan-memory.md`) is private and git-ignored (the repo is public); the server installer takes it by scp.
+- `memory/`: `build_pack.py`. The memory pack about Savan (`memory/memory-pack/`, `savan-memory.md`) is private and git-ignored (the repo is public); the PC installer sends it over SSH.
 - `tests/`: shared, core and agent tests.
 
 ## Working with Savan

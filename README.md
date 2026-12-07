@@ -2,7 +2,7 @@
 
 Savan's voice assistant. Three machines:
 
-- **Ubuntu VPS**: the brain, the memory and the website login (`core`).
+- **Ubuntu VPS**: the brain and the memory (`core`). No website: the PC and Lenovo reach it over SSH.
 - **Main PC**: the voice. Wake word, speech-to-text, the Hail mary Jarvis voice (`agent --role pc`).
 - **Old Lenovo**: backup voice, takes over when the PC is off (`agent --role lenovo`). Camera comes in Phase 5.
 
@@ -10,34 +10,24 @@ Set them up in that order: server, then PC, then Lenovo.
 
 ## 1. The server (Ubuntu VPS)
 
-You need: the VPS, a domain or subdomain for Jarvis (like `jarvis.yourdomain.com`), your free Ollama and
-NVIDIA API keys, an authenticator app on your phone, and the memory pack (`memory-pack` folder) on your PC.
-The memory pack is private, so it is not in git; keep your copy safe.
+You need: the VPS (its IP and root login) and your free Ollama and NVIDIA API keys. No domain, no website.
 
-1. At your domain registrar, add an **A record** for the subdomain pointing at the VPS's public IP.
-2. On the VPS:
+```bash
+git clone https://github.com/kingxxasavan/jarvis.git
+cd jarvis
+sudo bash server/install.sh
+```
 
-   ```bash
-   git clone https://github.com/kingxxasavan/jarvis.git
-   cd jarvis
-   sudo bash server/install.sh
-   ```
+It installs uv and Python 3.12, copies the code to `/opt/jarvis`, starts the `jarvis-core` service (only on
+the server itself, port 8765, nothing open to the internet) and asks for your Ollama and NVIDIA keys (hidden;
+each one is tested). That's all it asks. The memory pack comes later from the PC installer, so the server
+step never waits for it.
 
-   It asks for your domain, installs Caddy (HTTPS), uv and Python 3.12, copies the code to `/opt/jarvis`
-   and starts the `jarvis-core` service. Along the way:
-   - **Memory pack:** it prints an `scp` command. Run it on your PC in PowerShell, in the folder that has
-     `memory-pack` in it, then press Enter on the server (or type `skip` and do it later).
-   - **Setup, right in the terminal:** pick a password, scan the QR code with your authenticator app (or
-     type the key under it), type a code, paste your Ollama and NVIDIA keys (hidden; each one is tested).
-   - **Device keys:** it prints a key for the PC and one for the Lenovo, once. Keep the terminal open
-     until you've pasted them into the PC and Lenovo installers.
+Check it: `curl -s localhost:8765/health` shows the AI providers, the facts (about 174 once the memory pack
+is in) and the connected machines. Logs: `journalctl -u jarvis-core -f`.
 
-Check it: `https://jarvis.yourdomain.com/status` (log in with password + code). It shows the AI providers,
-about 174 facts and the connected machines. Logs: `journalctl -u jarvis-core -f`.
-
-**Update later:** `cd ~/jarvis && git pull && sudo bash server/install.sh` (it remembers the domain).
-Your `secrets.toml`, `data/` (memory) and the memory pack in `/opt/jarvis` are kept.
-**New key for a machine:** `sudo bash /opt/jarvis/server/pair.sh pc pc` (replaces that machine's old key).
+**Update later:** `cd ~/jarvis && git pull && sudo bash server/install.sh`. Your `secrets.toml`, `data/`
+(memory) and the memory pack in `/opt/jarvis` are kept.
 
 ## 2. The main PC (voice)
 
@@ -51,7 +41,15 @@ Your `secrets.toml`, `data/` (memory) and the memory pack in `/opt/jarvis` are k
 
 2. It installs uv and Python 3.12, the agent, and copies the voice models from
    `C:\Users\patel\Hail mary\backend\models` (and whisper from `C:\Users\patel\Jarvis\models`) into
-   `agent\models`. It asks for your Jarvis domain, whether you use headphones, and the PC's device key.
+   `agent\models`. Then it links to the server:
+   - It asks the server's address (the IP you SSH to, like `162.35.187.227`; add `:port` if SSH isn't on 22)
+     and the login (Enter = root). Type the root password when ssh asks, once.
+   - It makes a key for this machine (`agent.ssh_key`, only you can read it) that the server lets do one
+     thing: reach Jarvis. The agent keeps that SSH tunnel open by itself.
+   - If the memory pack is here (`memory\memory-pack`, or `jarvis-memory-pack.zip` in Downloads) it goes
+     to the server on the same login. If not, it's skipped.
+   - The device key comes back over the same login and is saved, so nothing to copy and paste.
+   It also asks whether you use headphones.
 3. It downloads the wake word models, says **"All systems ready, sir."**, and starts Jarvis now and at
    every logon (a Scheduled Task called "Jarvis Agent", no window). Log: `logs\agent.log`.
 
@@ -63,7 +61,8 @@ own voice, so only "Hey Jarvis" stops him (Phase 2 adds echo cancelling). Change
 
 ## 3. The Lenovo (backup voice)
 
-Copy the PC's `agent\models` folder to the Lenovo (USB stick is fine), then:
+Copy the PC's `agent\models` folder to the Lenovo (USB stick is fine), then (same questions as the PC,
+the memory pack is already on the server):
 
 ```powershell
 git clone https://github.com/kingxxasavan/jarvis.git
@@ -90,14 +89,17 @@ While the PC is connected the Lenovo stays quiet. When the PC turns off, the Len
 | Stop / start the PC voice | `Stop-ScheduledTask 'Jarvis Agent'` / `Start-ScheduledTask 'Jarvis Agent'` |
 | Run it in a window instead (to watch) | `.venv\Scripts\python -m jarvis_agent --role pc` |
 | Check voice + speaker only | `.venv\Scripts\python -m jarvis_agent --check` |
-| New server or key | `deploy\install-pc.ps1 -Reconfigure` |
+| New server or keys | `deploy\install-pc.ps1 -Reconfigure` |
 | Server log | `journalctl -u jarvis-core -f` |
 | Restart the server | `sudo systemctl restart jarvis-core` |
+| Server health | `curl -s localhost:8765/health` (on the server) |
 
 ## Trouble
 
-- **"The server refused my key"**: run `sudo bash /opt/jarvis/server/pair.sh pc pc` on the server and
-  `install-pc.ps1 -Reconfigure` on the PC.
+- **"The server refused my key"** or **he can't reach the server**: run `install-pc.ps1 -Reconfigure`
+  (`-Role lenovo` on the Lenovo). It makes new keys for that machine. `logs\agent.log` has the ssh error
+  lines (`tunnel: ssh: ...`).
+- **"ssh not found"**: Windows Settings > System > Optional features > add "OpenSSH Client".
 - **He never hears the wake word**: Windows Settings > Privacy > Microphone > allow desktop apps. Check the
   right mic is the Windows default. Look in `logs\agent.log`.
 - **Speech-to-text says CPU on the PC**: the GPU libraries failed to load; the log says why. It still works,
@@ -106,12 +108,11 @@ While the PC is connected the Lenovo stays quiet. When the PC turns off, the Len
   doesn't reopen the mic by itself yet. `Stop-ScheduledTask 'Jarvis Agent'; Start-ScheduledTask 'Jarvis Agent'`.
 - **He went quiet and stays quiet**: the last lines of `logs\agent.log` say why he stopped. Windows doesn't
   restart him after a crash, so `Start-ScheduledTask 'Jarvis Agent'` (or log off and on).
-- **Jarvis says he doesn't have your memory pack**: copy it over (the `scp` line the installer printed)
-  and run `sudo bash server/install.sh` again.
-- **Setup without the terminal**: open `https://<domain>/setup`; the token is in
-  `sudo cat /opt/jarvis/data/setup-token`.
-- **HTTPS doesn't work**: the A record isn't pointing at the VPS yet, or ports 80/443 are blocked by the VPS
-  provider's firewall.
+- **Jarvis says he doesn't have your memory pack**: put `jarvis-memory-pack.zip` in the PC's Downloads and
+  run `install-pc.ps1 -Reconfigure`.
+- **The PC installer says the server didn't give a device key**: check the IP and the root password, and
+  that `sudo bash server/install.sh` has run on the server. If you log in as another user, it needs sudo
+  without a password, so use root.
 
 ## For building on it
 

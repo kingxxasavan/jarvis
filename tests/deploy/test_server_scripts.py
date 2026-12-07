@@ -96,17 +96,18 @@ def test_put_key_replaces_only_that_role(tmp_path):
     assert oct(keys.stat().st_mode & 0o777) == "0o600"
 
 
-def pack_b64(tmp_path, names: dict[str, str]) -> str:
+def pack_b64(tmp_path, names: dict[str, str], pax: dict[str, str] | None = None) -> str:
     import base64
     import io
     import tarfile
 
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
         for name, text in names.items():
             data = text.encode()
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            info.pax_headers = pax or {}
             tar.addfile(info, io.BytesIO(data))
     return base64.b64encode(buf.getvalue()).decode() + "\r\n"
 
@@ -129,6 +130,13 @@ def test_unpack_pack(tmp_path):
         assert unpack(app, pack_b64(tmp_path, bad)).returncode != 0, bad
         assert (app / PACK).read_text() == "{}"  # the good one is untouched
     assert unpack(app, "not base64 at all!!").returncode != 0
+
+
+def test_unpack_pack_from_windows_tar_is_quiet(tmp_path):
+    # Windows tar.exe (bsdtar) can add its own pax keywords; GNU tar's warnings would look like errors.
+    b64 = pack_b64(tmp_path, {"memory-pack/pack.json": "{}"}, pax={"LIBARCHIVE.creationtime": "1733600000"})
+    out = unpack(tmp_path / "opt", b64)
+    assert out.returncode == 0 and out.stderr == ""
 
 
 def stub(dir: Path, name: str, body: str) -> None:

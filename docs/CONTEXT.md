@@ -91,8 +91,8 @@ Only the Hail mary **Piper voice** (`jarvis-high.onnx`) and some anexis voice co
   (2-step security makes anything else need his email and password, which he wants to avoid). One account's tokens
   were blocked after a hacking incident.
 - Secrets never in env vars, logs, AI requests, memory or git.
-- Reachable from anywhere through a website with a strong login and 2-step code, **without installing Tailscale**
-  (he sometimes uses Shellngn to reach the server).
+- **No public website** (7 Dec): his machines reach the server over SSH, which he already uses. No domain,
+  HTTPS, password page or 2-step code. Still no Tailscale (he sometimes uses Shellngn to reach the server).
 - Reuse GitHub code where it helps. **UI is the last step.**
 - Main email first; school email maybe later.
 
@@ -100,7 +100,7 @@ Only the Hail mary **Piper voice** (`jarvis-high.onnx`) and some anexis voice co
 
 | Machine | Role |
 |---|---|
-| Ubuntu VPS (about $3/month, 1 TB, about 2 GB RAM) | The core: brain, memory, logs, photos, people, the website with login. No GPU, so no local models. |
+| Ubuntu VPS (about $3/month, 1 TB, about 2 GB RAM) | The core: brain, memory, logs, photos, people. The website login is off (7 Dec): the PC and Lenovo come in over SSH. No GPU, so no local models. |
 | Main Windows PC (i5-7600, 16 GB, RTX 3050 6 GB) | Where the voice lives (mic, Piper voice), PC control, the cinematic UI. Shouldn't have to stay on. |
 | Old Lenovo (Windows) | Room camera and security, sees him walk in; takes over the voice when the PC is off ("after the PC is on it can sleep the Lenovo voice"). |
 | School Chromebook | Working on the code at school through GitHub. |
@@ -172,13 +172,14 @@ The design doc sections are given in brackets. Phases are in the appendix.
 | 6 Dec | Fresh build on the 3-box setup (approach A); reuse only the Hail mary voice and models | Savan |
 | 6 Dec | Build the biggest memory pack first, reusable for other projects | Savan |
 | 6 Dec | Black + cyan UI; build view mockup v2 | Savan |
-| 6 Dec | Public website with strong login + 2-step code; no Tailscale | Savan |
+| 6 Dec | Public website with strong login + 2-step code; no Tailscale | Savan (replaced 7 Dec) |
 | 6 Dec | Coding chain hands a detailed prompt to Claude on the PC | Savan |
 | 6 Dec | Master plan: free keys only, saved sessions not tokens, reuse GitHub code, UI last | Savan |
 | 6 Dec | arkia.buzz integration added (design 8.11, built in Phase 4) | Savan |
 | 6 Dec | Build Phase 1 with subagents (subagent-driven) | Savan |
 | 7 Dec | Stay in the session folder, keep the v2 GUI, build Phase 1 | Savan |
 | 7 Dec | Move everything to GitHub kingxxasavan/jarvis, replacing the old code | Savan |
+| 7 Dec | Simpler: devices connect over SSH, no public website, domain, HTTPS or 2-step; the memory pack step never waits | Savan |
 | 6–7 Dec | Build rulings R1–R53 (technical) | Claude; see `docs/build-log.md` |
 
 ## 9. Open questions

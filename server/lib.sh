@@ -87,7 +87,7 @@ unpack_pack() {
     return 1
   fi
   mkdir "$tmp/out"
-  tar -xzf "$tmp/pack.tgz" -C "$tmp/out" --no-same-owner --no-same-permissions
+  tar -xzf "$tmp/pack.tgz" -C "$tmp/out" --no-same-owner --no-same-permissions --warning=no-unknown-keyword
   if [ ! -f "$tmp/out/memory-pack/pack.json" ]; then
     rm -rf "$tmp"
     return 1
