@@ -3,8 +3,14 @@ name = "jarvis-agent"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "faster-whisper>=1.1",
     "jarvis-shared",
+    "numpy>=2",
+    "onnxruntime>=1.20,<2",
+    "openwakeword==0.6.0",
+    "piper-tts>=1.3",
     "pydantic>=2.7",
+    "sounddevice>=0.5",
     "websockets>=17.4",
 ]
 

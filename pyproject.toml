@@ -7,6 +7,19 @@ dependencies = ["jarvis-shared", "jarvis-core", "jarvis-agent"]
 [tool.uv.workspace]
 members = ["shared", "core", "agent"]
 
+# openwakeword asks for tflite-runtime on Linux, which has no Python 3.12 wheel.
+# Jarvis runs openwakeword in its onnx mode, so its deps are listed here without it.
+[[tool.uv.dependency-metadata]]
+name = "openwakeword"
+version = "0.6.0"
+requires-dist = [
+    "onnxruntime>=1.10.0,<2",
+    "tqdm>=4.0,<5.0",
+    "scipy>=1.3,<2",
+    "scikit-learn>=1,<2",
+    "requests>=2.0,<3",
+]
+
 [tool.uv.sources]
 jarvis-shared = { workspace = true }
 jarvis-core = { workspace = true }
