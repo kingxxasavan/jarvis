@@ -146,8 +146,9 @@ stt_device = "$stt"
 
 if ($Reconfigure -or -not (Test-Path $KeyPath)) {
     Write-Host ""
-    Write-Host "On the server, run:  sudo bash /opt/jarvis/deploy/pair.sh $Role $Role"
-    $secure = Read-Host "Paste the device key it printed" -AsSecureString
+    Write-Host "Use the $Role key the server installer printed. Lost it? On the server run:"
+    Write-Host "  sudo bash /opt/jarvis/server/pair.sh $Role $Role"
+    $secure = Read-Host "Paste the device key" -AsSecureString
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim() }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }

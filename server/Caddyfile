@@ -1,4 +1,4 @@
-# Jarvis behind Caddy (HTTPS from Let's Encrypt). vps-install.sh copies this to
+# Jarvis behind Caddy (HTTPS from Let's Encrypt). server/install.sh copies this to
 # /etc/caddy/jarvis.caddy with JARVIS_DOMAIN replaced by your domain.
 JARVIS_DOMAIN {
 	encode gzip
