@@ -102,3 +102,25 @@ def to_speech(text: str) -> str:
     text = _INTEGER.sub(lambda m: _words(int(m.group(0).replace(",", ""))), text)
     text = re.sub(r"[/\\`*#]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+_ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "e.g", "i.e"}
+_BOUNDARY = re.compile(r"[.!?]+[\"')\]]*\s+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split text into sentences for speaking. Does not split after common abbreviations
+    (Mr., Dr., e.g., i.e.) or inside decimals like 3.5."""
+    sentences: list[str] = []
+    start = 0
+    for m in _BOUNDARY.finditer(text):
+        end = m.end()
+        before = text[start : m.start() + 1]
+        if m.group().lstrip().startswith(".") and not m.group().startswith(".."):
+            last = before.rstrip(".").rsplit(None, 1)[-1].lower() if before.rstrip(".") else ""
+            if last in _ABBREVIATIONS:
+                continue
+        sentences.append(text[start:end].strip())
+        start = end
+    sentences.append(text[start:].strip())
+    return [s for s in sentences if s]

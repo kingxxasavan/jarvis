@@ -69,3 +69,25 @@ def test_thousands_separator():
 
 def test_percent():
     assert to_speech("50% done") == "fifty percent done"
+
+
+from jarvis_shared.speech_text import split_sentences  # noqa: E402
+
+
+def test_split_basic():
+    assert split_sentences("Right away. Anything else, sir? Splendid!") == [
+        "Right away.", "Anything else, sir?", "Splendid!"]
+
+
+def test_split_keeps_abbreviations():
+    assert split_sentences("Dr. Patel and Mr. Shah arrived. Mrs. Lee left, e.g. early. Fine.") == [
+        "Dr. Patel and Mr. Shah arrived.", "Mrs. Lee left, e.g. early.", "Fine."]
+
+
+def test_split_keeps_decimals_and_trailing():
+    assert split_sentences("It is 3.5 miles away. Ms. Kim says so") == [
+        "It is 3.5 miles away.", "Ms. Kim says so"]
+
+
+def test_split_empty():
+    assert split_sentences("  ") == []
