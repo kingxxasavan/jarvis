@@ -22,10 +22,20 @@ FACTS = 4321
 
 class Clock:
     def __init__(self):
-        self.t = 1_700_000_000.0
+        self.t = time.time()
 
     def __call__(self):
         return self.t
+
+
+CLOCK = Clock()
+
+
+def totp_code(seed):
+    """A valid code for the app's clock; time then moves on one step, so codes never repeat."""
+    code = pyotp.TOTP(seed).at(CLOCK.t)
+    CLOCK.t += 30
+    return code
 
 
 class FakeStore:
@@ -39,12 +49,12 @@ class FakeGateway:
 
 
 def good_code():
-    return pyotp.TOTP(SEED).now()
+    return totp_code(SEED)
 
 
 def wrong_code_for(seed):
     t = pyotp.TOTP(seed)
-    now = int(time.time())
+    now = int(CLOCK.t)
     near = {t.at(now + o * 30) for o in (-1, 0, 1)}
     return next(c for c in (f"{i:06d}" for i in range(10**6)) if c not in near)
 
@@ -59,7 +69,8 @@ def login(c, password=PASSWORD, code=None, **kw):
 
 @pytest.fixture
 def env(tmp_path):
-    clock, board, restarts = Clock(), NoticeBoard(), []
+    CLOCK.t = time.time()
+    clock, board, restarts = CLOCK, NoticeBoard(), []
     secrets = Secrets(web_password_hash=hash_password(PASSWORD), totp_seed=SecretStr(SEED))
     app = create_app(
         Settings(), secrets, brain=object(), store=FakeStore(), gateway=FakeGateway(),
@@ -82,7 +93,8 @@ def client(env):
 
 def fresh_setup(tmp_path, existing=None):
     """An app with no password set yet."""
-    clock, board, restarts = Clock(), NoticeBoard(), []
+    CLOCK.t = time.time()
+    clock, board, restarts = CLOCK, NoticeBoard(), []
     secrets_path = tmp_path / "secrets.toml"
     if existing is not None:
         secrets_path.write_text(existing)
@@ -287,7 +299,7 @@ def test_full_setup_flow(tmp_path):
         seed = seed_from(r.text)
         assert not secrets_path.read_text().count(seed)  # nothing written before confirmation
         assert restarts == []
-        done = c.post("/setup/confirm", data={"token": token, "code": pyotp.TOTP(seed).now()})
+        done = c.post("/setup/confirm", data={"token": token, "code": totp_code(seed)})
         assert done.status_code == 200 and "Restarting" in done.text
         assert seed not in done.text
         saved = tomllib.loads(secrets_path.read_text())
@@ -312,7 +324,7 @@ def test_bad_confirm_code_keeps_pending_and_writes_nothing(tmp_path):
         bad = c.post("/setup/confirm", data={"token": token, "code": wrong})
         assert bad.status_code == 400 and not secrets_path.exists() and restarts == []
         assert (tmp_path / "setup-token").exists()
-        good = c.post("/setup/confirm", data={"token": token, "code": t.now()})
+        good = c.post("/setup/confirm", data={"token": token, "code": totp_code(seed)})
         assert good.status_code == 200 and restarts == [1] and secrets_path.exists()
 
 
@@ -331,10 +343,10 @@ def test_hash_and_seed_never_rendered_outside_the_qr_page(tmp_path):
         seed = seed_from(r.text)
         assert "$argon2" not in r.text
         pages = [c.get("/setup"), c.get("/login")]
-        done = c.post("/setup/confirm", data={"token": token, "code": pyotp.TOTP(seed).now()})
+        done = c.post("/setup/confirm", data={"token": token, "code": totp_code(seed)})
         pages += [done, c.get("/setup"), c.get("/login")]
         h = tomllib.loads(secrets_path.read_text())["web_password_hash"]
-        c.post("/login", data={"password": PASSWORD, "code": pyotp.TOTP(seed).now()})
+        c.post("/login", data={"password": PASSWORD, "code": totp_code(seed)})
         pages += [c.get("/status")]
         for page in pages:
             assert seed not in page.text and h not in page.text and "$argon2" not in page.text
@@ -387,3 +399,103 @@ def test_pair_rejects_unknown_role(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         pair.main(["x1", "phone", "--secrets", str(path)])
     assert e.value.code != 0 and not path.exists()
+
+
+# ---- fix round 1 ----------------------------------------------------------
+def test_empty_setup_token_file_never_lets_setup_through(tmp_path):
+    tok = tmp_path / "setup-token"
+    tok.write_text("")
+    app, *_ = fresh_setup(tmp_path)
+    form = {"password": PASSWORD, "password2": PASSWORD}
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+        assert len(tok.read_text().strip()) >= 16  # regenerated at startup
+        tok.write_text("")  # emptied while running
+        assert c.post("/setup", data=form).status_code == 403
+        assert c.post("/setup/confirm", data={"code": "123456"}).status_code == 403
+        assert c.post("/setup", data={**form, "token": ""}).status_code == 403
+        assert len(tok.read_text().strip()) >= 16
+
+
+def test_short_setup_token_file_is_replaced(tmp_path):
+    (tmp_path / "setup-token").write_text("abc")
+    app, *_ = fresh_setup(tmp_path)
+    with TestClient(app):
+        assert len((tmp_path / "setup-token").read_text().strip()) >= 16
+
+
+def test_totp_code_cannot_be_replayed(env):
+    code = good_code()
+    CLOCK.t -= 30  # same app time as the first use
+    assert login(env.client, code=code).status_code == 303
+    env.client.post("/logout")
+    assert login(env.client, code=code).status_code == 401
+
+
+def test_replayed_code_counts_as_a_failure(env):
+    code = good_code()
+    CLOCK.t -= 30
+    login(env.client, code=code)
+    for _ in range(5):
+        assert login(env.client, code=code).status_code == 401
+    assert login(env.client).status_code == 429
+
+
+def test_totp_guard_rejects_same_or_older_step():
+    from jarvis_core.auth import TotpGuard
+
+    clock = Clock()
+    g = TotpGuard(clock)
+    t = pyotp.TOTP(SEED)
+    now_code, older = t.at(clock.t), t.at(clock.t - 30)
+    assert g.check(SEED, now_code) and not g.check(SEED, now_code)
+    assert not g.check(SEED, older)
+    clock.t += 30
+    assert g.check(SEED, t.at(clock.t))
+
+
+def test_global_lockout_posts_one_spoken_notice(env):
+    with TestClient(env.app, client=("127.0.0.1", 1), **env.kw) as proxy:
+        for i in range(20):
+            login(proxy, code=bad_code(), headers={"X-Forwarded-For": f"10.0.0.{i}"})
+        login(proxy, headers={"X-Forwarded-For": "10.9.9.9"})
+    hits = [n for n in env.board.recent() if "hammering the login page" in n.text]
+    assert len(hits) == 1 and hits[0].level == "error" and hits[0].speak
+    assert hits[0].text == "Someone is hammering the login page, sir. I've locked it for an hour."
+
+
+def test_secrets_write_fsyncs_file_before_replace(tmp_path, monkeypatch):
+    calls = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (calls.append("fsync"), real_fsync(fd))[1])
+    monkeypatch.setattr(os, "replace", lambda a, b: (calls.append("replace"), real_replace(a, b))[1])
+    update_secrets_file(tmp_path / "secrets.toml", {"ollama_api_key": "o"})
+    assert calls.index("fsync") < calls.index("replace")
+
+
+def test_health_is_minimal_for_anonymous_remote_peers(env):
+    assert env.client.get("/health").json() == {"ok": True}
+    login(env.client)
+    full = env.client.get("/health").json()
+    assert full["facts"] == FACTS and "devices" in full
+
+
+def test_health_full_for_loopback_but_not_when_proxied(env):
+    with TestClient(env.app, client=("127.0.0.1", 1), **env.kw) as local:
+        assert "devices" in local.get("/health").json()
+        proxied = local.get("/health", headers={"X-Forwarded-For": "8.8.8.8"})
+        assert proxied.json() == {"ok": True}
+
+
+def test_docs_and_openapi_are_off(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_security_headers(env):
+    r = env.client.get("/login")
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["content-security-policy"] == "frame-ancestors 'none'"
+    assert env.client.get("/login").headers["cache-control"] == "no-store"
+    login(env.client)
+    s = env.client.get("/status")
+    assert s.headers["cache-control"] == "no-store" and s.headers["x-frame-options"] == "DENY"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hmac
 import os
 import secrets as pysecrets
 import tempfile
@@ -37,11 +38,27 @@ def verify_password(stored_hash: str | None, password: str) -> bool:
         return False
 
 
-def verify_totp(seed: str | None, code: str) -> bool:
-    if not seed:
-        return False
-    code = code.strip().replace(" ", "")
-    return bool(code) and pyotp.TOTP(seed).verify(code, valid_window=1)
+class TotpGuard:
+    """TOTP check with replay protection: a code at or before the last accepted step is refused."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._last: dict[str, int] = {}
+
+    def check(self, seed: str | None, code: str) -> bool:
+        code = code.strip().replace(" ", "")
+        if not seed or not code:
+            return False
+        totp = pyotp.TOTP(seed)
+        step = int(self._clock() // totp.interval)
+        match = None
+        for s in (step - 1, step, step + 1):  # always scan all three: constant work
+            if hmac.compare_digest(totp.at(s * totp.interval).encode(), code.encode()):
+                match = s
+        if match is None or match <= self._last.get(seed, -1):
+            return False
+        self._last[seed] = match
+        return True
 
 
 def client_ip(request: Request) -> str:
@@ -99,6 +116,10 @@ class LoginLimiter:
             if not q:
                 del self._by_ip[ip]
 
+    def global_locked(self) -> bool:
+        self._prune()
+        return len(self._all) >= GLOBAL_FAILURES
+
     def locked(self, ip: str) -> bool:
         self._prune()
         return len(self._by_ip.get(ip, ())) >= IP_FAILURES or len(self._all) >= GLOBAL_FAILURES
@@ -130,10 +151,25 @@ def update_secrets_file(path: Path, changes: dict) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             tomli_w.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
         with contextlib.suppress(OSError, NotImplementedError):
             os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+        _fsync_dir(path.parent)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Make the rename durable where the platform allows opening a directory."""
+    if os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)

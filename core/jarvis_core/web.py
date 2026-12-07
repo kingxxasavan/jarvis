@@ -5,6 +5,7 @@ import contextlib
 import hmac
 import os
 import secrets as pysecrets
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,12 +26,14 @@ from jarvis_core.auth import (
     hash_password,
     update_secrets_file,
     verify_password,
-    verify_totp,
+    TotpGuard,
 )
 from jarvis_core.notices import NoticeBoard
 
 COOKIE = "jarvis_session"
 MIN_PASSWORD = 12
+MIN_TOKEN = 16
+LOCKED_NOTICE = "Someone is hammering the login page, sir. I've locked it for an hour."
 NOT_SET_UP = "I'm not set up yet, sir. Open the setup page."
 _env = Environment(
     loader=FileSystemLoader(Path(__file__).parent / "templates"),
@@ -43,17 +46,25 @@ def render(name: str, status: int = 200, **ctx) -> HTMLResponse:
 
 
 def ensure_setup_token(path: Path) -> str:
-    """The setup token lives in a file only the server's owner can read."""
+    """The setup token lives in a file only the server's owner can read. A missing, empty or
+    short file is replaced with a fresh token (atomically, mode 600)."""
     path = Path(path)
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            return path.read_text().strip()
+    with contextlib.suppress(OSError):
+        current = path.read_text().strip()
+        if len(current) >= MIN_TOKEN:
+            return current
+    path.parent.mkdir(parents=True, exist_ok=True)
+    token = pysecrets.token_urlsafe(16)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # created mode 600
+    try:
         with os.fdopen(fd, "w") as f:
-            f.write(pysecrets.token_urlsafe(16))
-    return path.read_text().strip()
+            f.write(token)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return token
 
 
 @dataclass
@@ -71,10 +82,11 @@ def make_router(
     restart: Callable[[], None] | None,
     clock: Callable[[], float],
     notices: NoticeBoard,
+    sessions: SessionStore,
     health: Callable[[], dict],
 ) -> APIRouter:
     router = APIRouter()
-    sessions, limiter = SessionStore(clock), LoginLimiter(clock)
+    limiter, totp = LoginLimiter(clock), TotpGuard(clock)
     state: dict[str, _Pending | None] = {"pending": None}
 
     def password_set() -> bool:
@@ -82,6 +94,8 @@ def make_router(
 
     def token_ok(token: str) -> bool:
         real = ensure_setup_token(setup_token_path)
+        if not real or not token:
+            return False  # an empty token never matches, not even an empty file
         return hmac.compare_digest(token.encode(), real.encode())
 
     # ---- login ------------------------------------------------------------
@@ -100,9 +114,11 @@ def make_router(
             return render("login.html", 429, error="Too many attempts. Try again later.")
         seed = secrets.totp_seed.get_secret_value() if secrets.totp_seed else None
         pw_ok = verify_password(secrets.web_password_hash, password)
-        code_ok = verify_totp(seed, code)  # both are always checked
+        code_ok = totp.check(seed, code)  # both are always checked
         if not (pw_ok and code_ok):
             limiter.fail(ip)
+            if limiter.global_locked():
+                notices.post(LOCKED_NOTICE, "error", speak=True)
             return render("login.html", 401, error="Login failed.")
         limiter.clear(ip)
         response = RedirectResponse("/status", status_code=303)
@@ -170,7 +186,7 @@ def make_router(
         pending = state["pending"]
         if pending is None:
             return render("setup.html", 400, stage="form", error="Start the setup again.")
-        if not verify_totp(pending.seed, code):
+        if not totp.check(pending.seed, code):
             return _qr_page(token, pending, 400, "That code is not right. Try the next one.")
         update_secrets_file(secrets_path, {
             "web_password_hash": pending.password_hash, "totp_seed": pending.seed, **pending.keys,

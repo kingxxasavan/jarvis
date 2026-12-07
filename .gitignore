@@ -9,3 +9,5 @@ data/
 agent/models/
 *.sqlite
 *.sqlite-*
+secrets.toml.*
+.secrets*

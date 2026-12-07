@@ -10,12 +10,13 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Request, WebSocket
 from jarvis_shared import protocol as p
 from jarvis_shared.config import Secrets, Settings
 from jarvis_shared.redact import redact
 from starlette.websockets import WebSocketDisconnect
 
+from jarvis_core.auth import SessionStore, client_ip, LOOPBACK
 from jarvis_core.brain import Brain
 from jarvis_core.devices import DeviceHub
 from jarvis_core.llm import Gateway
@@ -24,10 +25,11 @@ from jarvis_core.memory.retrieve import warm_embeddings
 from jarvis_core.memory.store import MemoryStore
 from jarvis_core.notices import NoticeBoard
 from jarvis_core.tools import ToolRegistry, register_core_tools
-from jarvis_core.web import NOT_SET_UP, ensure_setup_token, make_router
+from jarvis_core.web import COOKIE, NOT_SET_UP, ensure_setup_token, make_router
 
 log = logging.getLogger(__name__)
 PERSONA = Path(__file__).parent / "persona.md"
+MIN_DEVICE_KEY = 16  # also rejects empty keys and the secrets.example.toml placeholder
 CLOSE_BAD_HELLO, CLOSE_BAD_KEY, CLOSE_REPLACED = 4400, 4401, 4409
 
 
@@ -108,7 +110,8 @@ def create_app(
             if built_gateway:
                 await gateway.aclose()
 
-    app = FastAPI(lifespan=lifespan)
+    sessions = SessionStore(clock)
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.notices = hub, notices
 
     def health_data() -> dict:
@@ -122,12 +125,25 @@ def create_app(
         }
 
     @app.get("/health")
-    async def health() -> dict:
-        return health_data()
+    async def health(request: Request) -> dict:
+        if client_ip(request) in LOOPBACK or sessions.valid(request.cookies.get(COOKIE)):
+            return health_data()
+        return {"ok": True}
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path in ("/status", "/login") or path.startswith("/setup"):
+            response.headers["Cache-Control"] = "no-store"
+        if response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     app.include_router(make_router(
         secrets=secrets, secrets_path=secrets_path, setup_token_path=setup_token_path,
-        restart=restart, clock=clock, notices=notices, health=health_data,
+        restart=restart, clock=clock, notices=notices, sessions=sessions, health=health_data,
     ))
 
     @app.websocket("/ws/device")
@@ -143,7 +159,12 @@ def create_app(
             return
         expected = secrets.device_keys.get(hello.device_id)
         real = expected.get_secret_value() if expected is not None else ""
-        if expected is None or not hmac.compare_digest(hello.key.encode(), real.encode()):
+        if (
+            expected is None
+            or len(real) < MIN_DEVICE_KEY
+            or len(hello.key) < MIN_DEVICE_KEY
+            or not hmac.compare_digest(hello.key.encode(), real.encode())
+        ):
             log.info("rejected device %r", hello.device_id)
             await _close(ws, CLOSE_BAD_KEY)
             return

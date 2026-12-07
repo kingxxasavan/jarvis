@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 from jarvis_core.app import create_app
 from jarvis_core.notices import NoticeBoard
 
-KEYS = {"pc1": "pc-secret", "len1": "len-secret"}
+KEYS = {"pc1": "pc-secret-0123456789", "len1": "len-secret-0123456789"}
 
 
 class FakeBrain:
@@ -61,7 +61,7 @@ def client(brain, board, tmp_path):
         Settings(), secrets, brain=brain, store=object(), gateway=FakeGateway(),
         notices=board, hello_timeout_s=0.3, setup_token_path=tmp_path / "setup-token",
     )
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 1)) as c:  # loopback: /health shows everything
         yield c
 
 
@@ -234,6 +234,8 @@ def test_uvicorn_gets_ws_limits(monkeypatch, tmp_path):
     entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
     assert calls[0]["ws_max_size"] == 64 * 1024
     assert calls[0]["ws_ping_interval"] == 5 and calls[0]["ws_ping_timeout"] == 5
+    assert calls[0]["proxy_headers"] is True
+    assert calls[0]["forwarded_allow_ips"] == "127.0.0.1,::1"
 
 
 def test_replace_cancels_inflight_reply_and_acks_first(client, brain):
@@ -389,3 +391,43 @@ def test_owner_change_cancel_targets_only_the_device_that_lost_the_voice():
         return calls
 
     assert asyncio.run(run()) == [{"notify": True, "only_device": "len1"}]
+
+
+@pytest.mark.parametrize("stored,sent", [("", ""), ("replace-me", "replace-me"), ("short-key-1234", "short-key-1234")])
+def test_short_device_keys_are_never_accepted(tmp_path, stored, sent):
+    from pydantic import SecretStr
+
+    secrets = Secrets(device_keys={"pc1": SecretStr(stored)}, web_password_hash="set")
+    app = create_app(Settings(), secrets, brain=FakeBrain(), store=object(), gateway=FakeGateway(),
+                     notices=NoticeBoard(), hello_timeout_s=0.3, setup_token_path=tmp_path / "t")
+    with TestClient(app) as c, c.websocket_connect("/ws/device") as ws:
+        ws.send_text(p.dump(p.DeviceHello(device_id="pc1", role="pc", key=sent)))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4401
+
+
+def test_short_supplied_key_is_rejected_even_if_stored_is_long(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ws.send_text(p.dump(p.DeviceHello(device_id="pc1", role="pc", key="x")))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4401
+
+
+def test_restart_hook_stops_the_uvicorn_server(monkeypatch, tmp_path):
+    import uvicorn
+
+    from jarvis_core import __main__ as entry
+
+    server = types.SimpleNamespace(run=lambda: None, should_exit=False)
+    seen = {}
+    monkeypatch.setattr(uvicorn, "Config", lambda app, **kw: object())
+    monkeypatch.setattr(uvicorn, "Server", lambda config: server)
+    monkeypatch.setattr(entry, "create_app", lambda *a, **kw: seen.update(kw) or object())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "settings.toml").write_text("[server]\nport = 9\n")
+    entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
+    assert server.should_exit is False
+    seen["restart"]()
+    assert server.should_exit is True
