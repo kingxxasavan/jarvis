@@ -3,6 +3,8 @@
 Status on 2026-12-07. Phase 1 (foundation and voice) of `docs/superpowers/plans/2026-12-06-jarvis-p1-foundation-voice.md`.
 Full design: `docs/2026-12-06-jarvis-design.md`. Master plan for all phases: `docs/superpowers/plans/2026-12-06-jarvis-master-plan.md`.
 Build log with every decision (rulings R1–R36) and the deferred fixes: `docs/build-log.md`.
+Everything talked about (habits, what makes this build different, layout, decisions): `docs/CONTEXT.md`.
+GUI mockups: `ui/design/build-and-briefing-v1.html` and `-v2.html` (v2 is the approved one).
 
 ## Built
 

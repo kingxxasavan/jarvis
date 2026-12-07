@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JARVIS mockup: build view and briefing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  :root { --c:#3ee8ff; --c2:#0a84ff; --glow:rgba(62,232,255,.55); --dim:rgba(62,232,255,.18); --bg:#02060b; --ink:#d9fbff; }
+  body.amber { --c:#ffb347; --c2:#ff6a00; --glow:rgba(255,170,60,.55); --dim:rgba(255,170,60,.18); --bg:#070402; --ink:#fff1dc; }
+  body.ice   { --c:#e8f4ff; --c2:#7fb2ff; --glow:rgba(210,230,255,.5); --dim:rgba(210,230,255,.16); --bg:#04060a; --ink:#ffffff; }
+
+  html, body { margin:0; height:100%; background:var(--bg); overflow:hidden; color:var(--c);
+               font-family:'Rajdhani','Segoe UI',sans-serif; transition:background .6s; }
+  canvas#gl { position:fixed; inset:0; display:block; }
+  .fx { position:fixed; inset:0; pointer-events:none; }
+  .vignette { background:radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.75) 100%); }
+  .scan { background:repeating-linear-gradient(to bottom, rgba(255,255,255,.025) 0 1px, transparent 1px 3px); mix-blend-mode:overlay; }
+
+  .mono { font-family:'Share Tech Mono',monospace; }
+  .panel { position:fixed; border:1px solid var(--dim); background:linear-gradient(180deg, rgba(10,30,40,.35), rgba(0,0,0,.25));
+           backdrop-filter:blur(6px); box-shadow:0 0 24px rgba(0,0,0,.4), inset 0 0 18px var(--dim);
+           clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+  .panel h4 { margin:0 0 8px; font-weight:600; letter-spacing:.22em; font-size:12px; color:var(--c); opacity:.85; }
+
+  .topbar { position:fixed; top:0; left:0; right:0; height:46px; display:flex; align-items:center; justify-content:space-between;
+            padding:0 22px; letter-spacing:.3em; font-size:13px; border-bottom:1px solid var(--dim);
+            background:linear-gradient(180deg, rgba(0,0,0,.55), transparent); pointer-events:none; }
+  .topbar b { color:var(--ink); text-shadow:0 0 10px var(--glow); font-weight:700; }
+  .topbar .mid { opacity:.7 }
+
+  #log { left:20px; top:64px; width:290px; height:300px; padding:12px 14px; font-size:12px; line-height:1.55; overflow:hidden; }
+  #log .ln { color:var(--ink); opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; animation:typein .35s ease-out; }
+  #log .ln i { color:var(--c); font-style:normal; opacity:.6; }
+  @keyframes typein { from { clip-path:inset(0 100% 0 0); opacity:0 } to { clip-path:inset(0 0 0 0); opacity:.85 } }
+
+  #parts { right:20px; top:64px; width:270px; padding:12px 14px; font-size:13px; }
+  #parts .row { display:flex; justify-content:space-between; padding:3px 0; opacity:.35; transition:opacity .4s, color .4s; border-bottom:1px dashed rgba(255,255,255,.05); }
+  #parts .row.on { opacity:1; color:var(--ink); text-shadow:0 0 8px var(--glow); }
+  #parts .row span:last-child { font-family:'Share Tech Mono',monospace; font-size:11px; color:var(--c); }
+  #prog { height:3px; background:var(--dim); margin-top:10px; }
+  #prog div { height:100%; width:0; background:var(--c); box-shadow:0 0 10px var(--glow); transition:width .4s; }
+  #status { margin-top:8px; font-size:12px; letter-spacing:.2em; }
+
+  #labels, #lines { position:fixed; inset:0; pointer-events:none; }
+  .lbl { position:absolute; padding:5px 9px; border-left:2px solid var(--c); background:rgba(0,0,0,.45); white-space:nowrap;
+         transform:translate(0,-50%); transition:opacity .35s; }
+  .lbl .n { font-weight:700; letter-spacing:.12em; font-size:13px; color:var(--ink); text-shadow:0 0 8px var(--glow); }
+  .lbl .s { font-family:'Share Tech Mono',monospace; font-size:11px; opacity:.8; }
+  .lbl.left { transform:translate(-100%,-50%); border-left:none; border-right:2px solid var(--c); text-align:right; }
+
+  .bottombar { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); display:flex; gap:22px; align-items:center; }
+  .group { display:flex; gap:6px; align-items:center; }
+  .group .cap { font-size:11px; letter-spacing:.25em; opacity:.6; margin-right:6px; }
+  .chip { cursor:pointer; background:rgba(0,0,0,.45); color:var(--c); border:1px solid var(--dim); padding:7px 14px;
+          font:600 12px 'Rajdhani',sans-serif; letter-spacing:.2em; transition:all .25s; }
+  .chip:hover { border-color:var(--c); box-shadow:0 0 12px var(--glow); }
+  .chip.active { background:var(--c); color:#000; box-shadow:0 0 18px var(--glow); }
+
+  /* ---------- briefing mode ---------- */
+  #brief { position:fixed; inset:46px 0 70px 0; pointer-events:none; display:none; }
+  body.brief #brief { display:block; }
+  body.brief #log, body.brief #parts, body.brief #labels, body.brief #lines { opacity:0; }
+  #log, #parts, #labels, #lines { transition:opacity .5s; }
+  .bp { position:absolute; padding:14px 16px; opacity:0; animation:pop .75s cubic-bezier(.2,.9,.25,1) forwards; animation-delay:var(--d);
+        transform-origin:left center; }
+  .bp::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; background:var(--c); box-shadow:0 0 14px var(--glow);
+               animation:sweep .9s ease-out forwards; animation-delay:var(--d); opacity:0; }
+  @keyframes pop {
+    0%   { opacity:0; transform:perspective(1000px) rotateY(-24deg) translateX(60px) scale(.9); clip-path:inset(0 0 100% 0); }
+    60%  { opacity:1; clip-path:inset(0 0 0 0); }
+    100% { opacity:1; transform:perspective(1000px) rotateY(var(--ry, -7deg)) translateX(0) scale(1); clip-path:inset(0 0 0 0); }
+  }
+  @keyframes sweep { 0% { top:0; opacity:1 } 100% { top:100%; opacity:0 } }
+  .bp .big { font-size:30px; font-weight:700; color:var(--ink); letter-spacing:.06em; text-shadow:0 0 14px var(--glow); line-height:1; }
+  .bp p { margin:6px 0 0; color:var(--ink); opacity:.85; font-size:15px; line-height:1.35; }
+  .bp .k { font-family:'Share Tech Mono',monospace; font-size:12px; opacity:.75; }
+  .tl { display:flex; gap:0; margin-top:10px; }
+  .tl div { flex:1; border-top:2px solid var(--dim); padding-top:8px; position:relative; font-size:13px; color:var(--ink); }
+  .tl div::before { content:''; position:absolute; top:-6px; left:0; width:10px; height:10px; border-radius:50%; background:var(--bg); border:2px solid var(--c); }
+  .tl div.now::before { background:var(--c); box-shadow:0 0 12px var(--glow); }
+  .tl b { display:block; color:var(--c); font-size:12px; letter-spacing:.15em; }
+  .bar { margin-top:9px; }
+  .bar .t { display:flex; justify-content:space-between; font-size:13px; color:var(--ink); }
+  .bar .tr { height:6px; background:var(--dim); margin-top:3px; }
+  .bar .tr div { height:100%; background:linear-gradient(90deg, var(--c2), var(--c)); box-shadow:0 0 10px var(--glow); width:0; animation:grow 1.2s ease-out forwards; animation-delay:calc(var(--d) + .5s); }
+  @keyframes grow { to { width:var(--w); } }
+  .todo { margin:8px 0 0; padding:0; list-style:none; }
+  .todo li { color:var(--ink); font-size:14px; padding:3px 0 3px 18px; position:relative; }
+  .todo li::before { content:''; position:absolute; left:0; top:9px; width:8px; height:8px; border:1px solid var(--c); }
+  .todo li.done { opacity:.5; text-decoration:line-through; }
+  .todo li.done::before { background:var(--c); }
+  .wave { display:flex; gap:3px; align-items:center; height:34px; margin-top:8px; }
+  .wave i { width:4px; background:var(--c); box-shadow:0 0 8px var(--glow); animation:wv 1s ease-in-out infinite; }
+  @keyframes wv { 0%,100% { height:4px } 50% { height:var(--h) } }
+  #say { min-height:44px; }
+  .caret { display:inline-block; width:8px; height:16px; background:var(--c); vertical-align:-2px; animation:blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0 } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<svg id="lines"></svg>
+<div id="labels"></div>
+<div class="fx vignette"></div>
+<div class="fx scan"></div>
+
+<div class="topbar">
+  <div><b>J.A.R.V.I.S</b> &nbsp;// <span id="modeName">FABRICATION</span></div>
+  <div class="mid mono" id="req">REQUEST: "build me the glasses, show me how it goes together"</div>
+  <div class="mono" id="clock">--:--:--</div>
+</div>
+
+<div class="panel" id="log"><h4>PROCESS</h4><div id="logLines"></div></div>
+<div class="panel" id="parts"><h4>COMPONENTS</h4><div id="partRows"></div><div id="prog"><div></div></div><div id="status">ASSEMBLY 0/0</div></div>
+
+<!-- briefing mode -->
+<div id="brief">
+  <div class="panel bp" style="--d:.1s; --ry:-6deg; left:46%; top:2%; width:420px;">
+    <h4>PROJECT</h4>
+    <div class="big">CRYPTIC GLASSES V1</div>
+    <p>3D-printed smart glasses with a heads-up display over the right eye. An ESP32-C3 with a 0.42" OLED projects through a 10&nbsp;mm lens onto an acrylic combiner.</p>
+  </div>
+  <div class="panel bp" style="--d:.55s; --ry:-9deg; left:60%; top:23%; width:380px; z-index:2;">
+    <h4>REVISIONS</h4>
+    <div class="tl">
+      <div><b>REV A</b>Outboard pods</div>
+      <div><b>REV B</b>Custom temples</div>
+      <div><b>REV C</b>Slim brow</div>
+      <div class="now"><b>REV D</b>Current</div>
+    </div>
+  </div>
+  <div class="panel bp" style="--d:1s; --ry:-5deg; left:43%; top:33%; width:330px; z-index:3;">
+    <h4>POWER</h4>
+    <div class="bar"><div class="t"><span>Rev B &middot; 150 mAh</span><span class="k">~3 h</span></div><div class="tr"><div style="--w:100%"></div></div></div>
+    <div class="bar"><div class="t"><span>Rev C &middot; 80 mAh</span><span class="k">1&ndash;2 h</span></div><div class="tr"><div style="--w:52%"></div></div></div>
+  </div>
+  <div class="panel bp" style="--d:1.45s; --ry:-10deg; left:69%; top:45%; width:300px; z-index:4;">
+    <h4>OPEN ITEMS</h4>
+    <ul class="todo">
+      <li class="done">Export every part to STL</li>
+      <li>Measure your parts</li>
+      <li>Re-export with real numbers</li>
+      <li>Print and test the light channel</li>
+    </ul>
+  </div>
+  <div class="panel bp" style="--d:1.9s; --ry:-4deg; left:46%; top:60%; width:470px; z-index:5;">
+    <h4>JARVIS</h4>
+    <div class="wave" id="wave"></div>
+    <p id="say"></p>
+  </div>
+</div>
+
+<div class="bottombar">
+  <div class="group"><span class="cap">VIEW</span>
+    <button class="chip active" id="b-build" data-choice="view-build" onclick="setMode('build')">BUILD</button>
+    <button class="chip" id="b-brief" data-choice="view-briefing" onclick="setMode('brief')">BRIEFING</button>
+  </div>
+  <div class="group"><span class="cap">COLOR</span>
+    <button class="chip active" id="t-cyan" data-choice="color-cyan" onclick="setTheme('cyan')">HOLO CYAN</button>
+    <button class="chip" id="t-amber" data-choice="color-amber" onclick="setTheme('amber')">ARC AMBER</button>
+    <button class="chip" id="t-ice" data-choice="color-ice" onclick="setTheme('ice')">ICE WHITE</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+const THEMES = { cyan:0x3ee8ff, amber:0xffb347, ice:0xe8f4ff };
+let themeColor = new THREE.Color(THEMES.cyan);
+
+// ---------- renderer ----------
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x000000, 0.018);
+const camera = new THREE.PerspectiveCamera(34, innerWidth/innerHeight, 0.1, 400);
+camera.position.set(22, 12, 32).multiplyScalar(innerWidth < 1100 ? 1.35 : 1);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 0.55;
+controls.target.set(0, 0, -4.5); controls.minDistance = 12; controls.maxDistance = 60;
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.85, 0.5, 0.12);
+composer.addPass(bloom);
+
+const lineMats = [], fillMats = [], tintables = [];
+const tint = m => { tintables.push(m); m.color.copy(themeColor); return m; };
+
+// ---------- environment ----------
+const grid = new THREE.GridHelper(80, 80);
+grid.material.transparent = true; grid.material.opacity = 0.12; tint(grid.material);
+grid.position.y = -6; scene.add(grid);
+
+const ringMat = tint(new THREE.MeshBasicMaterial({ transparent:true, opacity:.35, side:THREE.DoubleSide }));
+const ring1 = new THREE.Mesh(new THREE.RingGeometry(11, 11.12, 128), ringMat);
+const ring2 = new THREE.Mesh(new THREE.RingGeometry(12.2, 12.6, 64, 1, 0, Math.PI*1.3), ringMat);
+const ring3 = new THREE.Mesh(new THREE.RingGeometry(9.6, 9.75, 64, 1, 0, Math.PI*0.6), ringMat);
+for (const r of [ring1, ring2, ring3]) { r.rotation.x = -Math.PI/2; r.position.set(0, -5.95, -4.5); scene.add(r); }
+
+const pCount = 900, pPos = new Float32Array(pCount*3);
+for (let i=0;i<pCount;i++){ pPos[i*3]=(Math.random()-.5)*70; pPos[i*3+1]=Math.random()*30-6; pPos[i*3+2]=(Math.random()-.5)*70; }
+const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos,3));
+const particles = new THREE.Points(pGeo, tint(new THREE.PointsMaterial({ size:.07, transparent:true, opacity:.55 })));
+scene.add(particles);
+
+// scanning plane
+const scanMat = tint(new THREE.MeshBasicMaterial({ transparent:true, opacity:.06, side:THREE.DoubleSide, depthWrite:false }));
+const scanPlane = new THREE.Mesh(new THREE.PlaneGeometry(26, 22), scanMat);
+scanPlane.rotation.x = -Math.PI/2; scene.add(scanPlane);
+const scanEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(26,22)), tint(new THREE.LineBasicMaterial({transparent:true, opacity:.5})));
+scanEdge.rotation.x = -Math.PI/2; scene.add(scanEdge);
+
+// ---------- model ----------
+const model = new THREE.Group(); scene.add(model);
+function rr(Kind, w, h, r, cx=0, cy=0) {
+  const p = new Kind(), x = cx-w/2, y = cy-h/2;
+  p.moveTo(x+r,y); p.lineTo(x+w-r,y); p.quadraticCurveTo(x+w,y,x+w,y+r);
+  p.lineTo(x+w,y+h-r); p.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  p.lineTo(x+r,y+h); p.quadraticCurveTo(x,y+h,x,y+h-r);
+  p.lineTo(x,y+r); p.quadraticCurveTo(x,y,x+r,y); return p;
+}
+function extrude(shape, depth) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:false, curveSegments:10 });
+  g.translate(0,0,-depth/2); return g;
+}
+const parts = [];
+function part(geo, name, spec, pos, rot=[0,0,0]) {
+  const g = new THREE.Group();
+  const fm = tint(new THREE.MeshBasicMaterial({ transparent:true, opacity:.05, depthWrite:false, side:THREE.DoubleSide }));
+  const lm = tint(new THREE.LineBasicMaterial({ transparent:true, opacity:.95 }));
+  g.add(new THREE.Mesh(geo, fm), new THREE.LineSegments(new THREE.EdgesGeometry(geo, 18), lm));
+  fillMats.push(fm); lineMats.push(lm);
+  const final = new THREE.Vector3(...pos);
+  const dir = final.clone().add(new THREE.Vector3((Math.random()-.5)*4, 2+Math.random()*3, (Math.random()-.5)*4));
+  if (dir.length() < .5) dir.set(0,1,1);
+  const start = final.clone().add(dir.normalize().multiplyScalar(16 + Math.random()*8));
+  g.userData = { name, spec, final, start,
+    q1: new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+    q0: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random()*3, Math.random()*3, Math.random()*3)),
+    fm, lm, landed:false };
+  g.visible = false; model.add(g); parts.push(g);
+}
+
+// frame front with two lens openings
+const front = rr(THREE.Shape, 15.8, 4.8, 1.3);
+front.holes.push(rr(THREE.Path, 6.0, 3.8, 1.1, -3.75, -0.25), rr(THREE.Path, 6.0, 3.8, 1.1, 3.75, -0.25));
+part(extrude(front, .6),                                  'FRAME',          'rev D · 158 mm',          [0,0,0]);
+part(extrude(rr(THREE.Shape, 5.9, 3.7, 1.05), .12),      'LENS · LEFT',    'clear · 2 mm',            [-3.75,-.25,.05]);
+part(extrude(rr(THREE.Shape, 5.9, 3.7, 1.05), .12),      'LENS · RIGHT',   'display side',            [ 3.75,-.25,.05]);
+part(new THREE.BoxGeometry(1.3, 2.2, 2.8),               'RIGHT END PIECE','ESP32-C3 + 0.42" OLED',   [ 8.35,.9,-1.2]);
+part(new THREE.BoxGeometry(1.1, 1.8, 2.2),               'LEFT END PIECE', 'USB-C charger + switch',  [-8.25,.9,-1.0]);
+part(new THREE.CylinderGeometry(.55,.55,.35,28),         'OPTIC',          '10 mm plano-convex',      [ 6.1,1.55,-.9], [0,0,Math.PI/2]);
+part(new THREE.PlaneGeometry(1.5, 1.2),                  'COMBINER',       'acrylic · 45°',           [ 4.9,1.2,-.6], [0,Math.PI/4,0]);
+part(new THREE.BoxGeometry(.45, 1.1, 13.5),              'TEMPLE · RIGHT', 'wire groove inside',      [ 8.1,.8,-9.4]);
+part(new THREE.BoxGeometry(.45, 1.1, 13.5),              'TEMPLE · LEFT',  'battery bay',             [-8.1,.8,-9.4]);
+part(new THREE.BoxGeometry(.7, .9, 2.7),                 'BATTERY',        'LiPo · 150 mAh',          [-8.1,.8,-6.0]);
+part(new THREE.CylinderGeometry(.6,.6,.3,24),            'SPEAKERS',       'OhO · rear bays',         [ 8.1,.8,-14.0], [0,0,Math.PI/2]);
+model.position.set(0,0,0);
+
+// ---------- HUD wiring ----------
+const rowsEl = document.getElementById('partRows');
+parts.forEach((p,i) => {
+  const r = document.createElement('div'); r.className='row';
+  r.innerHTML = `<span>${p.userData.name}</span><span>${p.userData.spec.split('·')[0].trim()}</span>`;
+  rowsEl.appendChild(r); p.userData.row = r;
+  const l = document.createElement('div'); l.className='lbl'; l.style.opacity=0;
+  l.innerHTML = `<div class="n">${p.userData.name}</div><div class="s">${p.userData.spec}</div>`;
+  document.getElementById('labels').appendChild(l); p.userData.lbl = l;
+});
+const svg = document.getElementById('lines');
+const logEl = document.getElementById('logLines');
+function log(msg){ const d=document.createElement('div'); d.className='ln';
+  const t=new Date().toTimeString().slice(0,8); d.innerHTML=`<i>${t}</i> ${msg}`; logEl.appendChild(d);
+  while (logEl.children.length > 15) logEl.removeChild(logEl.firstChild); }
+
+// ---------- timeline ----------
+const STEP = 1.0, FLY = 1.35, LOOP = 21;
+const ease = t => t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+let mode = 'build', loopIdx = -1, briefT = 0;
+const clock = new THREE.Clock();
+const v = new THREE.Vector3();
+
+function frame() {
+  const now = clock.getElapsedTime();
+  let t = now % LOOP; const idx = Math.floor(now / LOOP);
+  if (mode === 'brief') t = 16;
+  if (idx !== loopIdx && mode === 'build') {
+    loopIdx = idx; logEl.innerHTML='';
+    log('Request: "build me the glasses"'); log('Loading cryptic_glasses_v1_d.scad'); log('Splitting into 11 parts');
+    parts.forEach(p => { p.userData.landed=false; p.userData.row.classList.remove('on'); });
+  }
+  let landedCount = 0;
+  const fade = t > LOOP-1.2 ? Math.max(0,(LOOP-t)/1.2) : 1;
+  parts.forEach((p,i) => {
+    const s = 1.2 + i*STEP, k = Math.min(1, Math.max(0, (t-s)/FLY));
+    const appear = Math.min(1, Math.max(0, (t-s+0.5)/0.5));
+    p.visible = appear > 0;
+    p.position.lerpVectors(p.userData.start, p.userData.final, ease(k));
+    p.quaternion.slerpQuaternions(p.userData.q0, p.userData.q1, ease(k));
+    const flash = k>=1 ? Math.max(0, 1-(t-s-FLY)/0.7) : 0;
+    p.scale.setScalar(1 + flash*.06);
+    p.userData.lm.opacity = (k<1 ? .35+.6*appear : .95) * fade + flash*.6;
+    p.userData.fm.opacity = (.05 + flash*.25) * fade;
+    if (k >= 1) {
+      landedCount++;
+      if (!p.userData.landed) { p.userData.landed = true; p.userData.row.classList.add('on'); p.userData.landedAt = now;
+        if (mode==='build') log(`${p.userData.name.toLowerCase()} fused <i>✓</i>`);
+        if (landedCount === parts.length && mode==='build') log('Assembly complete. Checking overlaps… 0 found'); }
+    }
+  });
+  document.querySelector('#prog div').style.width = (landedCount/parts.length*100)+'%';
+  document.getElementById('status').textContent = landedCount === parts.length ? 'ASSEMBLY COMPLETE' : `ASSEMBLY ${landedCount}/${parts.length}`;
+
+  // scanner sweeps up while building
+  const sy = -6 + ((t*0.9) % 9);
+  scanPlane.position.set(0, sy, -4.5); scanEdge.position.copy(scanPlane.position);
+  scanMat.opacity = (landedCount<parts.length && mode==='build') ? .06 : 0; scanEdge.visible = scanMat.opacity>0;
+  ring1.rotation.z += .002; ring2.rotation.z -= .006; ring3.rotation.z += .011;
+  particles.rotation.y += .0004;
+
+  // model slides aside in briefing mode
+  const tx = mode==='brief' ? -9 : 0; model.position.x += (tx - model.position.x)*.05;
+  controls.target.x += ((mode==='brief'? -6 : 0) - controls.target.x)*.05;
+
+  controls.update();
+  composer.render();
+
+  // callout labels for freshly landed parts
+  let paths = '';
+  parts.forEach(p => {
+    const lbl = p.userData.lbl;
+    const fresh = mode==='build' && p.userData.landed && (now - p.userData.landedAt) < 4.2 && fade>.5;
+    lbl.style.opacity = fresh ? 1 : 0;
+    if (!fresh) return;
+    p.getWorldPosition(v); v.project(camera);
+    const ax = (v.x*.5+.5)*innerWidth, ay = (-v.y*.5+.5)*innerHeight;
+    const dx = ax - innerWidth/2, dy = ay - innerHeight/2, len = Math.hypot(dx,dy)||1;
+    const ex = ax + dx/len*90, ey = ay + dy/len*60 - 30;
+    const left = dx < 0, lx = ex + (left? -14 : 14);
+    lbl.classList.toggle('left', left);
+    lbl.style.left = lx+'px'; lbl.style.top = ey+'px';
+    paths += `<polyline points="${ax},${ay} ${ex},${ey} ${lx},${ey}" fill="none" stroke="currentColor" stroke-width="1" opacity=".8"/>
+              <circle cx="${ax}" cy="${ay}" r="3" fill="currentColor"/>`;
+  });
+  svg.innerHTML = paths; svg.style.color = getComputedStyle(document.body).getPropertyValue('--c');
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- controls ----------
+window.setTheme = name => {
+  document.body.classList.remove('amber','ice'); if (name!=='cyan') document.body.classList.add(name);
+  themeColor = new THREE.Color(THEMES[name]); tintables.forEach(m => m.color.copy(themeColor));
+  ['cyan','amber','ice'].forEach(n => document.getElementById('t-'+n).classList.toggle('active', n===name));
+};
+const wave = document.getElementById('wave');
+for (let i=0;i<46;i++){ const b=document.createElement('i'); b.style.setProperty('--h', (6+Math.random()*28)+'px'); b.style.animationDelay=(Math.random()*-1)+'s'; wave.appendChild(b); }
+const LINE = 'Sir, revision D is ready to print. Before you do, measure your parts so the files match what you actually own.';
+let typer;
+window.setMode = m => {
+  mode = m; document.body.classList.toggle('brief', m==='brief');
+  document.getElementById('b-build').classList.toggle('active', m==='build');
+  document.getElementById('b-brief').classList.toggle('active', m==='brief');
+  document.getElementById('modeName').textContent = m==='brief' ? 'PROJECT BRIEFING' : 'FABRICATION';
+  document.getElementById('req').textContent = m==='brief' ? 'REQUEST: "where am I on the glasses?"' : 'REQUEST: "build me the glasses, show me how it goes together"';
+  clearInterval(typer); const say = document.getElementById('say'); say.innerHTML='';
+  if (m==='brief') { let i=0; setTimeout(()=>{ typer=setInterval(()=>{ i++; say.innerHTML = LINE.slice(0,i)+'<span class="caret"></span>'; if(i>=LINE.length) clearInterval(typer); }, 28); }, 2300); }
+  else { loopIdx = -1; }
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+setInterval(()=>{ document.getElementById('clock').textContent = new Date().toTimeString().slice(0,8); }, 500);
+</script>
+</body>
+</html>

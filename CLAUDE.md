@@ -1,0 +1,40 @@
+# Jarvis
+
+Savan's personal Jarvis: a voice-first assistant spread over three machines (Ubuntu VPS = brain and memory, main Windows PC = voice and PC control, old Lenovo = camera and backup voice).
+
+## Read first
+
+1. `docs/CONTEXT.md`: everything decided so far, Savan's habits, what makes this build different, the interface, open questions.
+2. `NEXT-STEPS.md`: what is built and what is left, in order.
+3. `docs/2026-12-06-jarvis-design.md`: the approved design (the authority when documents disagree).
+4. `docs/superpowers/plans/`: the master plan (all phases) and the Phase 1 task plan.
+5. `docs/build-log.md`: every ruling (R1–R36) and the deferred small fixes.
+6. `docs/build-process/`: the global constraints and the rules implementers and reviewers followed.
+
+## Hard rules
+
+- AI: free Ollama (`https://ollama.com/v1`) and NVIDIA (`https://integrate.api.nvidia.com/v1`) keys only.
+- No account tokens, OAuth or stored passwords for his accounts. Use saved browser sessions he logs into once.
+- Secrets live only in `secrets.toml` / `agent.secrets.toml` (git-ignored). Never in env vars, logs, AI requests, memory or commits.
+- Reuse existing GitHub code where it fits. The UI is built last; the approved look is in `ui/design/`.
+- Test first (RED, then GREEN) for every change.
+
+## Commands
+
+- Install: `uv sync`
+- Tests: `uv run pytest -m "not hardware" -q` (hardware tests need the PC's mic, speakers and GPU)
+- Core server: `uv run python -m jarvis_core`
+- PC agent: `uv run python -m jarvis_agent --role pc`
+
+## Layout
+
+- `shared/jarvis_shared`: config, protocol, redaction, spoken-text helpers.
+- `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub, web login).
+- `agent/jarvis_agent`: Windows agent (link to the VPS; voice comes in Tasks 12–13).
+- `memory/`: the memory pack about Savan (private; imported into the core's memory).
+- `tests/`: shared, core and agent tests.
+
+## Working with Savan
+
+- He builds late at night. If a build isn't useful that same night, he tends not to come back to it, so finish usable pieces.
+- Plain, short explanations. Don't move or rename the project without asking. Ask before pushing.
