@@ -6,7 +6,7 @@ from jarvis_core.memory.retrieve import retrieve, wants_private, warm_embeddings
 from jarvis_core.memory.store import Fact, MemoryStore
 from jarvis_core.notices import NoticeBoard
 
-AXES = {"alpha": 0, "beta": 1, "gamma": 2}
+AXES = {"alpha": 0, "beta": 1, "gamma": 2, "vessel": 1, "automobile": 0}
 
 
 def _vec(text: str) -> list[float]:
@@ -23,12 +23,14 @@ class FakeGateway:
         self.fail = fail
         self.model = model
         self.calls: list[tuple[int, str]] = []
+        self.inputs: list[str] = []
 
     def embed_model(self):
         return self.model
 
     async def embed(self, texts, *, input_type="passage"):
         self.calls.append((len(texts), input_type))
+        self.inputs.extend(texts)
         if self.fail:
             raise LLMUnavailable("down")
         return [_vec(t) for t in texts]
@@ -54,10 +56,11 @@ def ids(facts):
 
 
 async def test_semantic_match_ranks_first(store):
-    # no keyword overlap with the query; only the embedding links it to "beta"
-    got = await retrieve(store, FakeGateway(), "beta", private_ok=False)
+    # query words appear in no fact, so keyword search finds nothing; only cosine can match
+    assert store.search_text("vessel", include_private=True) == []
+    got = await retrieve(store, FakeGateway(), "vessel", private_ok=False)
     assert ids(got)[0] == "b"
-    got = await retrieve(store, FakeGateway(), "zzz alpha", private_ok=False)
+    got = await retrieve(store, FakeGateway(), "automobile", private_ok=False)
     assert ids(got)[0] == "a"
 
 
@@ -86,6 +89,17 @@ async def test_private_gating(store):
     assert "p" not in ids(await retrieve(store, FakeGateway(fail=True), q, private_ok=True, others_present=True))
 
 
+async def test_private_facts_never_embedded_but_found_by_keyword(store):
+    gw = FakeGateway()
+    got = await retrieve(store, gw, "savings", private_ok=True)
+    assert ids(got)[0] == "p"  # found via the keyword list only
+    assert "gamma secret about savings" not in gw.inputs
+    assert "p" not in store.get_embeddings("nvidia:fake")
+    await warm_embeddings(store, gw)
+    assert "gamma secret about savings" not in gw.inputs
+    assert "p" not in store.get_embeddings("nvidia:fake")
+
+
 async def test_embeddings_cached_and_typed(store):
     gw = FakeGateway()
     await retrieve(store, gw, "alpha", private_ok=False)
@@ -101,17 +115,20 @@ async def test_batches_of_32_and_warm(tmp_path):
     for i in range(70):
         s.upsert_fact(_fact(f"f{i}", f"fact number {i}", private=(i == 0)))
     gw = FakeGateway()
-    assert await warm_embeddings(s, gw) == 70
-    assert [c[0] for c in gw.calls] == [32, 32, 6]
+    assert await warm_embeddings(s, gw) == 69  # f0 is private: never embedded
+    assert [c[0] for c in gw.calls] == [32, 32, 5]
+    assert "fact number 0" not in gw.inputs
     assert await warm_embeddings(s, gw) == 0
     s.close()
 
 
 async def test_mismatched_vector_length_ignored(store):
-    store.put_embeddings("nvidia:fake", {"a": np.array([1.0, 0.0], dtype=np.float32)})
-    got = await retrieve(store, FakeGateway(), "zzz alpha", private_ok=False)
-    # "a" has a stale 2-d vector: ignored in scoring, but not re-embedded; still no crash
-    assert "b" in ids(got) or ids(got) == []
+    # stale 5-d vector for "a": zero-padding the query would match it perfectly (tie, and "a"
+    # sorts before "b"), so if it were scored it would rank first.
+    stale = np.array([0.0, 1.0, 0.0, 0.01, 0.0], dtype=np.float32)
+    store.put_embeddings("nvidia:fake", {"a": stale})
+    got = await retrieve(store, FakeGateway(), "vessel", private_ok=False)
+    assert ids(got) == ["b"]
 
 
 def test_store_embedding_and_facts_methods(store):
@@ -132,6 +149,11 @@ def test_store_embedding_and_facts_methods(store):
     ("I have a memory problem", True),
     ("my HEALTH", True),
     ("what's in my head", True),
+    ("when is my paycheck", True),
+    ("I am anxious", True),
+    ("she is feeling low", True),
+    ("memory   problem again", True),
+    ("memory lane", False),
 ])
 def test_wants_private(text, expected):
     assert wants_private(text) is expected

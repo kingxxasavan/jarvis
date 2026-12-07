@@ -1,15 +1,19 @@
 """Hybrid memory retrieval: FTS5 keywords + embedding cosine, fused by reciprocal rank."""
 from __future__ import annotations
 
+import logging
 import re
 
 import numpy as np
+
+from jarvis_shared.redact import redact
 
 from jarvis_core.memory.store import Fact, MemoryStore
 
 BATCH = 32
 TOP_N = 20
 RRF_K = 60
+log = logging.getLogger(__name__)
 KEYWORDS_ONLY = "Memory search is running on keywords only, sir."
 
 _PRIVATE_RE = re.compile(
@@ -37,12 +41,13 @@ async def _embed_missing(
 
 
 async def warm_embeddings(store: MemoryStore, gateway) -> int:
-    """Embed every uncached non-retired fact (private included). Returns the count embedded."""
+    """Embed every uncached, non-retired, non-private fact (private facts are never sent to the
+    embedder). Returns the count embedded."""
     model = gateway.embed_model()
     if model is None:
         return 0
     return await _embed_missing(
-        store, gateway, model, store.facts(include_private=True), store.get_embeddings(model)
+        store, gateway, model, store.facts(include_private=False), store.get_embeddings(model)
     )
 
 
@@ -51,6 +56,7 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / n if n else v
 
 
+# Private facts are never embedded (R18): they can only be found by keyword search.
 async def _semantic(store, gateway, query: str, facts: list[Fact]) -> list[Fact]:
     model = gateway.embed_model()
     if model is None:
@@ -75,8 +81,9 @@ async def retrieve(
     include_private = private_ok and not others_present
     keyword = store.search_text(query, include_private=include_private, limit=TOP_N)
     try:
-        semantic = await _semantic(store, gateway, query, store.facts(include_private=include_private))
-    except Exception:  # any embed failure: keywords alone
+        semantic = await _semantic(store, gateway, query, store.facts(include_private=False))
+    except Exception as exc:  # any embed failure: keywords alone
+        log.warning("embedding failed (%s): %s", type(exc).__name__, redact(str(exc)))
         gateway.notices.post(KEYWORDS_ONLY, "warn")
         semantic = []
     scores: dict[str, float] = {}
