@@ -60,12 +60,12 @@ def create_app(
             try:
                 import_pack(store, Path(settings.memory.pack_dir))
             except Exception as exc:
-                notices.post(f"Memory pack import failed: {redact(str(exc))}", "error", speak=False)
+                notices.post(f"Memory pack import failed: {redact(str(exc))}", "error", speak=True)
         if built_gateway:
             try:
                 await gateway.validate()
             except Exception as exc:
-                notices.post(f"Model check failed: {redact(str(exc))}", "error", speak=False)
+                notices.post(f"Model check failed: {redact(str(exc))}", "error", speak=True)
         if not (built_gateway and built_store):
             return None
 
@@ -73,7 +73,7 @@ def create_app(
             try:
                 await warm_embeddings(store, gateway)
             except Exception as exc:
-                notices.post(f"Memory embedding warm-up failed: {redact(str(exc))}", "warn")
+                notices.post(f"Memory embedding warm-up failed: {redact(str(exc))}", "warn", speak=True)
 
         return asyncio.create_task(warm())
 
@@ -111,7 +111,8 @@ def create_app(
     async def device_ws(ws: WebSocket) -> None:
         await ws.accept()
         try:
-            hello = p.parse(await asyncio.wait_for(ws.receive_text(), hello_timeout_s))
+            raw = await asyncio.wait_for(_receive_text(ws), hello_timeout_s)
+            hello = p.parse(raw) if raw is not None else None
             if not isinstance(hello, p.DeviceHello):
                 raise p.ProtocolError("expected hello")
         except (TimeoutError, p.ProtocolError, WebSocketDisconnect):
@@ -124,28 +125,37 @@ def create_app(
             await _close(ws, CLOSE_BAD_KEY)
             return
         device_id = hello.device_id
-        previous = await hub.register(device_id, hello.role, ws)
+        previous, replaced = hub.register(device_id, hello.role, ws)
         await hub.send(device_id, p.HelloAck(ok=True, voice_active=hub.voice_owner() == device_id))
-        await hub.announce(previous, exclude=device_id)
+        await hub.attach(device_id, previous, replaced)
         try:
             while True:
+                raw = await _receive_text(ws)
                 try:
-                    msg = p.parse(await ws.receive_text())
+                    if raw is None:
+                        raise p.ProtocolError("binary frame")
+                    msg = p.parse(raw)
                 except p.ProtocolError as exc:
                     log.warning("bad message from %s: %s", device_id, exc)
                     continue
                 if isinstance(msg, p.Utterance):
-                    await hub.on_utterance(device_id, msg)
+                    await hub.on_utterance(device_id, ws, msg)
                 elif isinstance(msg, p.Interrupt):
-                    await hub.on_interrupt(msg)
+                    await hub.on_interrupt(ws, msg)
         except WebSocketDisconnect:
-            pass
-        except RuntimeError:  # socket closed under us (replaced)
             pass
         finally:
             await hub.unregister(device_id, ws)
 
     return app
+
+
+async def _receive_text(ws: WebSocket) -> str | None:
+    """Next text frame; None for a binary frame; WebSocketDisconnect when the peer is gone."""
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000))
+    return message.get("text")
 
 
 async def _close(ws: WebSocket, code: int) -> None:

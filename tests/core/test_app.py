@@ -161,9 +161,9 @@ def test_non_owner_utterance_ignored(client, brain):
         hello(pc_ws, "pc1", "pc")
         assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=False)
         len_ws.send_text(utt("len1", "from lenovo"))
-        time.sleep(0.2)
         pc_ws.send_text(utt("pc1", "from pc"))
-        collect_until_final(pc_ws)
+        msgs = collect_until_final(pc_ws)
+    assert [m.text for m in msgs] == ["Re from pc one.", "Re from pc two.", ""]
     assert brain.calls == ["from pc"]
 
 
@@ -205,4 +205,103 @@ def test_startup_failures_post_notices_and_server_still_starts(tmp_path):
     with TestClient(create_app(settings, Secrets(), notices=board)) as c:
         assert c.get("/health").status_code == 200
     errors = [n for n in board.recent() if n.level == "error"]
-    assert len(errors) == 1 and errors[0].text.startswith("Memory pack import failed") and not errors[0].speak
+    assert len(errors) == 1 and errors[0].text.startswith("Memory pack import failed") and errors[0].speak
+
+
+def test_spoken_notice_with_no_device_is_delivered_after_connect(client, board):
+    client.portal.call(lambda: board.post("Nothing was listening, sir.", "error", speak=True))
+    client.portal.call(asyncio.sleep, 0.1)
+    with client.websocket_connect("/ws/device") as ws:
+        assert isinstance(hello(ws, "pc1", "pc"), p.HelloAck)
+        m = p.parse(ws.receive_text())
+    assert m == p.Notice(text="Nothing was listening, sir.", level="error", speak=True)
+
+
+def test_uvicorn_gets_ws_limits(monkeypatch, tmp_path):
+    import uvicorn
+
+    from jarvis_core import __main__ as entry
+
+    calls = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.append(kw))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "settings.toml").write_text("[server]\nport = 9\n")
+    entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
+    assert calls[0]["ws_max_size"] == 64 * 1024
+    assert calls[0]["ws_ping_interval"] == 5 and calls[0]["ws_ping_timeout"] == 5
+
+
+def test_replace_cancels_inflight_reply_and_acks_first(client, brain):
+    with client.websocket_connect("/ws/device") as old:
+        hello(old, "pc1", "pc")
+        old.send_text(utt("pc1", "slow"))
+        first = p.parse(old.receive_text())
+        with client.websocket_connect("/ws/device") as new:
+            assert isinstance(hello(new, "pc1", "pc"), p.HelloAck)
+            last = p.parse(new.receive_text())
+            assert last.final and last.text == "" and last.reply_id == first.reply_id
+            with pytest.raises(WebSocketDisconnect) as e:
+                old.receive_text()
+            assert e.value.code == 4409
+    assert brain.cancelled == 1
+
+
+def test_owner_disconnect_mid_reply_hands_voice_to_lenovo(client, brain):
+    with client.websocket_connect("/ws/device") as len_ws:
+        hello(len_ws, "len1", "lenovo")
+        with client.websocket_connect("/ws/device") as pc_ws:
+            hello(pc_ws, "pc1", "pc")
+            assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=False)
+            pc_ws.send_text(utt("pc1", "slow"))
+            assert p.parse(pc_ws.receive_text()).text == "first."
+        assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=True)
+    assert brain.cancelled == 1 and not brain.finished_slow
+
+
+def test_losing_voice_cancels_running_reply(client, brain):
+    with client.websocket_connect("/ws/device") as len_ws:
+        hello(len_ws, "len1", "lenovo")
+        len_ws.send_text(utt("len1", "slow"))
+        first = p.parse(len_ws.receive_text())
+        with client.websocket_connect("/ws/device") as pc_ws:
+            hello(pc_ws, "pc1", "pc")
+            closing = p.parse(len_ws.receive_text())
+            assert closing.final and closing.text == "" and closing.reply_id == first.reply_id
+            assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=False)
+    assert brain.cancelled == 1
+
+
+def test_pc_first_then_lenovo_gets_no_role_message(client):
+    with client.websocket_connect("/ws/device") as pc_ws:
+        hello(pc_ws, "pc1", "pc")
+        with client.websocket_connect("/ws/device") as len_ws:
+            assert hello(len_ws, "len1", "lenovo").voice_active is False
+            pc_ws.close()
+            # the first thing the Lenovo hears is the handoff, so nothing was queued before it
+            assert p.parse(len_ws.receive_text()) == p.VoiceRole(active=True)
+
+
+def test_non_hello_first_message_closes_4400(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ws.send_text(utt("pc1", "hi"))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4400
+
+
+def test_binary_first_message_closes_4400(client):
+    with client.websocket_connect("/ws/device") as ws:
+        ws.send_bytes(b"\x00\x01")
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+    assert e.value.code == 4400
+
+
+def test_later_garbage_keeps_connection(client):
+    with client.websocket_connect("/ws/device") as ws:
+        hello(ws, "pc1", "pc")
+        ws.send_text("not json")
+        ws.send_bytes(b"\x00")
+        ws.send_text(utt("pc1", "still here"))
+        msgs = collect_until_final(ws)
+    assert msgs[0].text == "Re still here one."

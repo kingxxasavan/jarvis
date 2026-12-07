@@ -31,7 +31,11 @@ def main(argv: list[str] | None = None) -> None:
         print(exc.spoken)
         sys.exit(1)
     app = create_app(settings, secrets, notices=notices)
-    uvicorn.run(app, host=settings.server.host, port=settings.server.port)
+    uvicorn.run(
+        app, host=settings.server.host, port=settings.server.port,
+        ws_max_size=64 * 1024,  # protocol frames are tiny; caps pre-auth memory use
+        ws_ping_interval=5, ws_ping_timeout=5,  # a vanished PC frees the voice within ~10 s
+    )
 
 
 if __name__ == "__main__":
