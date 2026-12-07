@@ -33,6 +33,8 @@ MIN_DEVICE_KEY = 16  # also rejects empty keys and the secrets.example.toml plac
 CLOSE_BAD_HELLO, CLOSE_BAD_KEY, CLOSE_REPLACED = 4400, 4401, 4409
 
 
+NO_PACK = "I don't have your memory pack yet, sir."
+
 def create_app(
     settings: Settings,
     secrets: Secrets,
@@ -73,7 +75,9 @@ def create_app(
                 notices.post(NOT_SET_UP, "warn", speak=True)
             except OSError as exc:
                 notices.post(f"Setup token could not be created: {redact(str(exc))}", "error", speak=True)
-        if built_store:
+        if built_store and not (Path(settings.memory.pack_dir) / "pack.json").exists():
+            notices.post(NO_PACK, "warn")  # not in git; the installer copies it over
+        elif built_store:
             try:
                 import_pack(store, Path(settings.memory.pack_dir))
             except Exception as exc:

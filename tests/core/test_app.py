@@ -198,17 +198,33 @@ def test_health_lists_devices(client):
         assert h["devices"] == [{"id": "len1", "role": "lenovo"}] and h["voice"] == "lenovo"
 
 
-def test_startup_failures_post_notices_and_server_still_starts(tmp_path):
+def _start_with_pack(tmp_path, pack_dir):
     from jarvis_shared.config import MemorySettings
 
     settings = Settings(memory=MemorySettings(
-        db_path=str(tmp_path / "m.sqlite"), pack_dir=str(tmp_path / "missing")))
+        db_path=str(tmp_path / "m.sqlite"), pack_dir=str(pack_dir)))
     board = NoticeBoard()
     with TestClient(create_app(
         settings, Secrets(), notices=board, setup_token_path=tmp_path / "setup-token")) as c:
         assert c.get("/health").status_code == 200
+    return board
+
+
+def test_broken_memory_pack_posts_an_error_and_server_still_starts(tmp_path):
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    (pack / "pack.json").write_text("{ not json", encoding="utf-8")
+    board = _start_with_pack(tmp_path, pack)
     errors = [n for n in board.recent() if n.level == "error"]
     assert len(errors) == 1 and errors[0].text.startswith("Memory pack import failed") and errors[0].speak
+
+
+def test_missing_memory_pack_is_a_calm_warning(tmp_path):
+    # The pack is not in git: a fresh server has none until it is copied over.
+    board = _start_with_pack(tmp_path, tmp_path / "missing")
+    assert not [n for n in board.recent() if n.level == "error"]
+    warns = [n.text for n in board.recent() if n.level == "warn"]
+    assert "I don't have your memory pack yet, sir." in warns
 
 
 def test_spoken_notice_with_no_device_is_delivered_after_connect(client, board):
