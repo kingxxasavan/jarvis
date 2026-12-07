@@ -68,42 +68,120 @@ def test_copy_pack(dirs):
     assert (app / PACK).read_text() == "new pack"
 
 
-def test_saved_domain(tmp_path):
-    caddy = tmp_path / "jarvis.caddy"
-    caddy.write_text("# Jarvis behind Caddy\n\njarvis.example.com {\n\tencode gzip\n}\n")
-    assert lib("saved_domain", str(caddy)).stdout.strip() == "jarvis.example.com"
-    assert lib("saved_domain", str(tmp_path / "none")).stdout.strip() == ""
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOm1o3sIk3vXk0oV4c1cJjvJvJp1Qm0aZb5xYV0yq2Xx"
 
 
-def test_valid_domain():
-    assert lib("valid_domain", "jarvis.example.com").returncode == 0
-    for bad in ("bad domain", "-x.com", "localhost", "", "x.com/evil"):
-        assert lib("valid_domain", bad).returncode != 0, bad
+def test_clean_pubkey():
+    out = lib("clean_pubkey", KEY + " savan@PC\r")
+    assert out.returncode == 0 and out.stdout.strip() == KEY
+    assert lib("clean_pubkey", "  " + KEY + "  ").stdout.strip() == KEY
+    for bad in ("", "ssh-rsa AAAAB3NzaC1yc2E", KEY + " " + KEY,
+                'command="sh" ' + KEY, "ssh-ed25519", KEY + " a b"):
+        assert lib("clean_pubkey", bad).returncode != 0, bad
 
 
-def test_scp_hint():
-    out = lib("scp_hint", "/home/ubuntu/jarvis", "ubuntu", "jarvis.example.com").stdout.strip()
-    assert out == "scp -r memory-pack ubuntu@jarvis.example.com:/home/ubuntu/jarvis/memory/"
+def test_tunnel_line():
+    out = lib("tunnel_line", "pc", KEY).stdout.strip()
+    assert out == 'restrict,port-forwarding,permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc"
 
 
-def test_install_runs_terminal_setup_only_on_a_terminal():
+def test_put_key_replaces_only_that_role(tmp_path):
+    keys = tmp_path / "authorized_keys"
+    keys.write_text("ssh-ed25519 OTHER someone@laptop\n")
+    lib("put_key", str(keys), "pc", "line-pc-1 jarvis-pc")
+    lib("put_key", str(keys), "lenovo", "line-len jarvis-lenovo")
+    lib("put_key", str(keys), "pc", "line-pc-2 jarvis-pc")
+    assert keys.read_text().splitlines() == [
+        "ssh-ed25519 OTHER someone@laptop", "line-len jarvis-lenovo", "line-pc-2 jarvis-pc"]
+    assert oct(keys.stat().st_mode & 0o777) == "0o600"
+
+
+def pack_b64(tmp_path, names: dict[str, str]) -> str:
+    import base64
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, text in names.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return base64.b64encode(buf.getvalue()).decode() + "\r\n"
+
+
+def unpack(app: Path, b64: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", 'source "$1"; unpack_pack "$2"', "lib", str(LIB), str(app)],
+                          input=b64, capture_output=True, text=True)
+
+
+def test_unpack_pack(tmp_path):
+    app = tmp_path / "opt"
+    touch(app / "memory/memory-pack/old.md")
+    good = pack_b64(tmp_path, {"memory-pack/pack.json": "{}", "memory-pack/01-identity.md": "me"})
+    assert unpack(app, good).returncode == 0
+    assert (app / PACK).read_text() == "{}"
+    assert not (app / "memory/memory-pack/old.md").exists()
+    for bad in ({"memory-pack/pack.json": "{}", "../evil": "x"},
+                {"memory-pack/pack.json": "{}", "other/x": "x"},
+                {"memory-pack/notes.md": "no pack.json"}):
+        assert unpack(app, pack_b64(tmp_path, bad)).returncode != 0, bad
+        assert (app / PACK).read_text() == "{}"  # the good one is untouched
+    assert unpack(app, "not base64 at all!!").returncode != 0
+
+
+def stub(dir: Path, name: str, body: str) -> None:
+    path = dir / name
+    path.write_text("#!/bin/bash\n" + body + "\n")
+    path.chmod(0o755)
+
+
+def test_add_device_flow(tmp_path):
+    app, home, bin_, log = tmp_path / "opt", tmp_path / "tunnel", tmp_path / "bin", tmp_path / "log"
+    shutil.copytree(ROOT / "server", app / "server")
+    bin_.mkdir()
+    (app / ".venv/bin").mkdir(parents=True)
+    stub(app / ".venv/bin", "python", f'echo "python $*" >> {log}; echo DEVKEY-123')
+    stub(bin_, "useradd", f'echo "useradd $*" >> {log}; mkdir -p "{home}"')
+    stub(bin_, "runuser", 'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"')
+    stub(bin_, "systemctl", f'echo "systemctl $*" >> {log}')
+    stub(bin_, "sshd", 'echo "allowtcpforwarding no"')
+    stub(bin_, "chown", "exit 0")
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "JARVIS_APP": str(app), "JARVIS_TUNNEL_HOME": str(home)}
+    stdin = KEY + " savan@PC\r\n" + pack_b64(tmp_path, {"memory-pack/pack.json": "{}"})
+    out = subprocess.run(["bash", str(app / "server/add-device.sh"), "pc"], input=stdin,
+                         capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout == "DEVKEY-123\n"  # only the key: the PC installer saves it unseen
+    keys = (home / ".ssh/authorized_keys").read_text()
+    assert keys == 'restrict,port-forwarding,permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc\n"
+    assert (app / PACK).exists()
+    calls = log.read_text()
+    assert "pair pc pc" in calls and "--quiet" in calls and "systemctl restart jarvis-core" in calls
+    assert "forwarding" in out.stderr  # sshd said forwarding is off: he is told
+    bad = subprocess.run(["bash", str(app / "server/add-device.sh"), "pc"], input="ssh-rsa AAAA\n",
+                         capture_output=True, text=True, env=env)
+    assert bad.returncode != 0 and bad.stdout == ""
+    assert subprocess.run(["bash", str(app / "server/add-device.sh"), "desktop"], input=KEY,
+                          capture_output=True, text=True, env=env).returncode != 0
+
+
+def test_install_has_no_website_steps():
     script = (ROOT / "server/install.sh").read_text()
+    assert "caddy" not in script.lower() and "DOMAIN" not in script
+    assert "Press Enter" not in script  # the memory pack never stops the install
     assert script.count("jarvis_core.setup_cli") == 1
-    block = re.search(r"if \[ -t 0 \]; then\n(?:(?!\nfi\n).)*?jarvis_core\.setup_cli", script, re.S)
-    assert block, "setup_cli must sit inside an `if [ -t 0 ]` block"
-    assert "server/pair.sh" in script  # the fallback without a terminal
+    assert re.search(r"if \[ -t 0 \]; then\n(?:(?!\nfi\n).)*?jarvis_core\.setup_cli", script, re.S)
 
 
-def test_paths_moved():
+def test_server_folder():
+    for gone in ("Caddyfile", "pair.sh"):
+        assert not (ROOT / "server" / gone).exists(), gone
+    for new in ("install.sh", "lib.sh", "add-device.sh", "jarvis-core.service"):
+        assert (ROOT / "server" / new).exists(), new
     for old in ("vps-install.sh", "pair.sh", "Caddyfile", "jarvis-core.service"):
         assert not (ROOT / "deploy" / old).exists(), old
-    for new in ("install.sh", "lib.sh", "pair.sh", "Caddyfile", "jarvis-core.service"):
-        assert (ROOT / "server" / new).exists(), new
-    install = (ROOT / "server/install.sh").read_text()
-    assert '"$APP/server/jarvis-core.service"' in install and '"$APP/server/Caddyfile"' in install
-    assert "deploy/" not in (ROOT / "server/pair.sh").read_text()
-    pc = (ROOT / "deploy/install-pc.ps1").read_text(encoding="ascii")
-    assert "server/pair.sh" in pc and "deploy/pair.sh" not in pc
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
