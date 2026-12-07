@@ -1,15 +1,89 @@
-"""Entry point: python -m jarvis_agent --role pc [--config agent.toml] [--secrets agent.secrets.toml]."""
+"""Entry point: python -m jarvis_agent --role pc [--config agent.toml] [--secrets agent.secrets.toml].
+
+--no-voice runs only the link (prints what the core sends). --latency N measures the time from
+the end of his speech to Jarvis's first sound over N requests, then prints the median.
+"""
 from __future__ import annotations
 
 import argparse
 import asyncio
 import logging
+import statistics
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
-from jarvis_agent.config import load_agent_config, load_agent_key
+from jarvis_agent.config import AgentConfig, load_agent_config, load_agent_key
 from jarvis_agent.link import Link
 from jarvis_shared.config import ConfigError
+
+log = logging.getLogger("jarvis_agent")
+
+PIPER = "jarvis-high.onnx"
+WAKE_DIR = "openwakeword"
+WAKE_FILES = ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")
+
+
+@dataclass(frozen=True)
+class VoiceFiles:
+    piper: Path
+    wake_dir: Path
+    custom_wake: Path | None
+    vad: Path | None
+    turn: Path | None
+    whisper: str
+
+
+def voice_files(models_dir: Path) -> VoiceFiles:
+    """The model files to use; the optional ones fall back to built-ins."""
+    d = Path(models_dir)
+    for f in (d / PIPER, d / f"{PIPER}.json"):
+        if not f.exists():
+            raise ConfigError(f"voice model missing: {f}",
+                              "My voice files are missing, sir. Run the installer again.")
+    missing = [f for f in WAKE_FILES if not (d / WAKE_DIR / f).exists()]
+    if missing:
+        raise ConfigError(f"openwakeword models missing in {d / WAKE_DIR}: {', '.join(missing)}",
+                          "My wake word files are missing, sir. Run the installer again.")
+
+    def opt(name: str) -> Path | None:
+        return d / name if (d / name).exists() else None
+
+    whisper = d / "whisper-large-v3-turbo"
+    return VoiceFiles(
+        piper=d / PIPER, wake_dir=d / WAKE_DIR, custom_wake=opt("jarvis.onnx"),
+        vad=opt("silero_vad.onnx"), turn=opt("smart-turn-v3.2-cpu.onnx"),
+        whisper=str(whisper) if whisper.is_dir() else "large-v3-turbo",
+    )
+
+
+def build_voice(cfg: AgentConfig):
+    """Load every voice model (slow: run it in a thread). Returns (listener, voice, player)."""
+    from jarvis_agent.audio.listener import Listener
+    from jarvis_agent.audio.stt import WhisperStt
+    from jarvis_agent.audio.turn import SilenceTurn, SmartTurn
+    from jarvis_agent.audio.vad import SileroVad
+    from jarvis_agent.audio.wake import WakeEngine
+    from jarvis_agent.voice.player import Player
+    from jarvis_agent.voice.tts import PiperVoice
+
+    files = voice_files(Path(cfg.voice.models_dir))
+    voice = PiperVoice(files.piper)
+    player = Player()
+    wake = WakeEngine.from_dir(files.wake_dir, [files.custom_wake] if files.custom_wake else [])
+    vad = SileroVad(files.vad)
+    turn = SmartTurn(files.turn) if files.turn else SilenceTurn()
+    stt = WhisperStt(files.whisper, device=cfg.voice.stt_device)
+    log.info("voice: %s, speech-to-text: %s, turn end: %s", voice.device, stt.device,
+             "smart-turn" if files.turn else "silence")
+    listener = Listener(
+        wake, vad, turn, stt,
+        follow_up_s=cfg.listen.follow_up_s, barge_in_ms=cfg.listen.barge_in_ms,
+        barge_in=cfg.listen.barge_in, wake_threshold=cfg.listen.wake_threshold,
+        playing=lambda: player.is_playing,
+    )
+    return listener, voice, player
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -17,34 +91,81 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--role", choices=["pc", "lenovo"], help="overrides the config's role")
     p.add_argument("--config", type=Path, default=Path("agent.toml"))
     p.add_argument("--secrets", type=Path, default=Path("agent.secrets.toml"))
+    p.add_argument("--no-voice", action="store_true", help="link only, no mic or speaker")
+    p.add_argument("--latency", type=int, metavar="N", help="measure N requests, then exit")
     return p
+
+
+async def _link_only(link: Link) -> None:
+    while True:
+        msg = await link.inbox.get()
+        print(f"[server] {msg.model_dump_json()}", flush=True)
+
+
+async def _watch_latency(loop, runs: int) -> None:
+    seen = 0
+    print(f"Ask Jarvis {runs} short things. Measuring end of speech to first sound.", flush=True)
+    while seen < runs:
+        await asyncio.sleep(0.1)
+        while seen < len(loop.latencies_ms) and seen < runs:
+            print(f"  {seen + 1}: {loop.latencies_ms[seen]:.0f} ms", flush=True)
+            seen += 1
+    print(f"median: {statistics.median(loop.latencies_ms[:runs]):.0f} ms", flush=True)
 
 
 async def _amain(args: argparse.Namespace) -> None:
     cfg = load_agent_config(args.config)
     key = load_agent_key(args.secrets)
     role = args.role or cfg.link.role
-    link = Link(
-        cfg.link.url, cfg.link.device_id, role, key.get_secret_value(),
-        lambda text: print(f"[notice] {text}", flush=True),
-    )
-    task = asyncio.create_task(link.run())
+    voice_loop = None
+
+    def on_notice(text: str) -> None:
+        print(f"[notice] {text}", flush=True)
+        if voice_loop is not None:
+            voice_loop.notice(text)
+
+    link = Link(cfg.link.url, cfg.link.device_id, role, key.get_secret_value(), on_notice)
+    link_task = asyncio.create_task(link.run())
+    mic = None
     try:
-        while True:
-            msg = await link.inbox.get()
-            print(f"[server] {msg.model_dump_json()}", flush=True)
+        if args.no_voice or not cfg.voice.enabled:
+            await _link_only(link)
+            return
+        from jarvis_agent.audio.mic import Mic
+        from jarvis_agent.voice_loop import VoiceLoop
+
+        print("Loading the voice models...", flush=True)
+        listener, voice, player = await asyncio.to_thread(build_voice, cfg)
+        voice_loop = VoiceLoop(link, listener, voice, player, device_id=cfg.link.device_id)
+        frames: asyncio.Queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+        mic = Mic(lambda f: loop.call_soon_threadsafe(frames.put_nowait, (f, time.monotonic())))
+        mic.start()
+        print('Listening. Say "Hey Jarvis".', flush=True)
+        if args.latency:
+            run = asyncio.create_task(voice_loop.run(frames))
+            try:
+                await _watch_latency(voice_loop, args.latency)
+            finally:
+                run.cancel()
+                await asyncio.gather(run, return_exceptions=True)
+        else:
+            await voice_loop.run(frames)
     finally:
+        if mic is not None:
+            mic.close()
         await link.stop()
-        await task
+        await link_task
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = _parser().parse_args(argv)
     try:
         asyncio.run(_amain(args))
     except ConfigError as exc:
         print(exc.spoken, file=sys.stderr)
+        print(str(exc), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         pass

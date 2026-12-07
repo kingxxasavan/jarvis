@@ -7,3 +7,9 @@ role = "pc"
 barge_in_ms = 250
 follow_up_s = 8
 wake_threshold = 0.5
+barge_in = "speech"  # "wake" if you use speakers and Jarvis keeps cutting himself off
+
+[voice]
+enabled = true
+models_dir = "agent/models"
+stt_device = "auto"  # "cpu" to skip the GPU

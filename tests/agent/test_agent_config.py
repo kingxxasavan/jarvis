@@ -29,3 +29,17 @@ def test_missing_files_and_empty_key_raise_spoken_errors(tmp_path):
     p.write_text('key = ""\n')
     with pytest.raises(ConfigError):
         load_agent_key(p)
+
+
+def test_example_config_has_voice_and_barge_in_mode():
+    cfg = load_agent_config("agent/agent.example.toml")
+    assert cfg.listen.barge_in == "speech"
+    assert cfg.voice.enabled is True and cfg.voice.models_dir == "agent/models"
+    assert cfg.voice.stt_device == "auto"
+
+
+def test_bad_barge_in_mode_is_a_spoken_error(tmp_path):
+    p = tmp_path / "a.toml"
+    p.write_text('[link]\nurl = "wss://x/ws/device"\n[listen]\nbarge_in = "shout"\n')
+    with pytest.raises(ConfigError):
+        load_agent_config(p)

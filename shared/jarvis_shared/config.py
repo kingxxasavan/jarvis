@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
@@ -27,6 +28,9 @@ class ListenSettings(BaseModel):
     barge_in_ms: int = 250
     follow_up_s: int = 8
     wake_threshold: float = 0.5
+    # "speech": talking over Jarvis stops him (headphones). "wake": only "Hey Jarvis" does
+    # (speakers, where the mic hears his own voice until Phase 2 adds echo cancelling).
+    barge_in: Literal["speech", "wake"] = "speech"
 
 
 class MemorySettings(BaseModel):

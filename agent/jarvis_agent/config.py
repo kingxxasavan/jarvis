@@ -15,9 +15,16 @@ class LinkSettings(BaseModel):
     role: Literal["pc", "lenovo"] = "pc"
 
 
+class VoiceSettings(BaseModel):
+    enabled: bool = True
+    models_dir: str = "agent/models"
+    stt_device: Literal["auto", "cpu"] = "auto"  # "auto" tries the GPU first
+
+
 class AgentConfig(BaseModel):
     link: LinkSettings
     listen: ListenSettings = Field(default_factory=ListenSettings)
+    voice: VoiceSettings = Field(default_factory=VoiceSettings)
 
 
 def load_agent_config(path: Path) -> AgentConfig:
