@@ -1,0 +1,122 @@
+# Build log (Phase 1)
+
+The controller ledger from the subagent-driven build: pre-flight checks, rulings R1–R36, task results and deferred minor fixes.
+
+# SDD ledger — plan: docs/superpowers/plans/2026-12-06-jarvis-p1-foundation-voice.md
+
+Spec: docs/2026-12-06-jarvis-design.md (reachable). Branch: main (owner chose main via propose_branch, 2026-12-06 21:40).
+Base before Task 1: see git log (commit "chore: line endings").
+
+## Pre-flight scan
+
+| Pair / task | Produces vs consumes | Finding |
+|---|---|---|
+| Master layout vs P1 | master: agent/main.py, core/config.py; P1: agent/__main__.py, shared/config.py | conflict -> R1 |
+| T1 self | creates .gitignore | .gitignore already exists at repo root with required entries -> R2 |
+| T1 -> T4 | Settings.llm.chains/cooldown_s, Secrets keys | consistent |
+| T1 -> T13 | Settings.listen; agent reads agent.toml (T11) | where listen settings live for agent unclear -> R3 |
+| T2 -> T4/T7/T8 | redact, to_speech | consistent |
+| T3 -> T4 | Notice model; NoticeBoard.post(level: str) | consistent |
+| T4 -> T6 | Gateway.embed; "warn Notice queued" but retrieve() has no notices param | gap -> R4 |
+| T5 -> T6 | search_text, embeddings table | consistent |
+| T5/T6 -> T7 | "8 related facts" via retrieve; private_ok unspecified | gap -> R5 |
+| T4 -> T8 | tool loop "on fast chain" then "stream final text"; Gateway.stream has no tools | ambiguity -> R6 |
+| T6 -> T8 | private_ok / others_present for Brain | gap -> R7 |
+| T8 -> T9 | Brain.respond async iterator; create_app(brain=None) | consistent |
+| T9 / T10 | both define routes on the same app; T10 files omit app.py | -> R8 |
+| T10 self | /setup writes secrets.toml; path not specified | -> R8 |
+| T11 self | send() return type unstated; test needs fake clock | -> R9 |
+| T11 -> T13 | __main__ created in T11, voice loop wired in T13 | T13 modifies agent/jarvis_agent/__main__.py |
+| T12 self | tests consistent with interfaces | consistent |
+| T13 self | tests consistent | consistent |
+| T14 self | Steps 2-3 need VPS + owner's voice | -> R10 |
+| T5 self | test person("deval") | people.json ids confirmed: savan, chetnaben, bhaveshkumar, deval, ... ; 174 facts |
+
+## Rulings
+- R1: Use `agent/jarvis_agent/__main__.py` (needed for `python -m jarvis_agent`) and `shared/jarvis_shared/config.py` (agent needs config too) — P1 plan is newer and more specific — cost if wrong: rename a file.
+- R2: Task 1 keeps the existing .gitignore and only adds missing lines — it already lists secrets.toml, data/, agent/models/, *.sqlite — cost: none.
+- R3: `shared.config` defines `ListenSettings`; agent reads `agent.toml` with `[link]` (url, device_id, role) and `[listen]` sections; secrets in `agent.secrets.toml` (device key) — cost: config shuffle later.
+- R4: `Gateway` keeps its NoticeBoard as public attribute `gateway.notices`; retrieve() posts through it — cost: small.
+- R5: learn_from_turn calls retrieve with private_ok=wants_private(owner_text), others_present=False — keeps private facts out of AI calls unless relevant — cost: slightly worse learning on private topics.
+- R6: Brain uses Gateway.chat (with tools) every round; when a round returns no tool calls, its text is the final answer, split into sentences and passed through to_speech. No second streaming call in P1 — cost: higher first-audio latency; revisit if night-one latency check fails.
+- R7: Brain calls retrieve with private_ok=wants_private(text), others_present=False in P1 (camera arrives in P5) — cost: none now.
+- R8: Task 10 puts routes in `web.py` as an APIRouter and modifies `create_app` to include it; create_app gains keyword `secrets_path: Path = Path("secrets.toml")` — cost: small.
+- R9: `Link.send(msg) -> bool`; `Link.__init__` accepts injectable `clock` and `sleep` for tests — cost: none.
+- R10: Task 14 implementer writes the deploy scripts and runs the full non-hardware suite; the VPS install, the PC install and the voice check are left to the owner (they need his VPS login, domain and voice) — cost: night-one check happens with the owner.
+
+## Tasks
+Task 1: dispatched (base dbbcbde, implementer sonnet)
+Ruling R11: test basenames are unique across tests/ (plan names are distinct); no tests/__init__.py needed — cost if wrong: a rename
+Task 1: complete (commits dbbcbde..eab4aca, review clean; 6 minor polish items not looped)
+Task 2: dispatched (base eab4aca, sonnet)
+Ruling R12: paths containing spaces need not be removed by to_speech in P1 — rare in replies — cost: a path could be read aloud. pytest-asyncio loop-scope warning fixed in Task 3's dispatch.
+Task 2: minor (deferred): dates like 12/06/2026 read badly; scheme-less URLs (arkia.buzz/admin) and relative paths (src/app.py) leak partially; case-sensitive 'In' before path; long unix paths redacted as keys; base64url keys with -/_ may survive; extras (ordinals, singular dollar) untested; _words bypassed for ordinals
+Task 2: fix round 1/5 (3 addressed, 0 open; commits 326f484..5bbcb81)
+Task 2: minor (deferred): '%' replaced before URL stripping can leave 'percent' fragments for encoded URLs; $1.5 reads 'one point five dollars'
+Task 2: complete (commits eab4aca..5bbcb81, review clean after 1 fix round)
+Task 3: dispatched (base 5bbcb81, sonnet)
+Task 3: complete (commits 5bbcb81..02b9968, review clean)
+Task 3: minor (deferred, recommend fix before merge): DeviceHello.key is a plain field so repr/log would show it — use Field(repr=False); args: dict untyped; dump may raise PydanticSerializationError; error-kind tests don't pin messages
+Ruling R13: Gateway.chat is non-streaming (R6), so its time limits are total-response: fast 15 s, deep 40 s; Gateway.stream keeps the plan's first-token limits (6 s fast, 10 s deep) — a 6 s total limit would fail most tool rounds — cost: slower fallback when a provider hangs
+Ruling R14: Gateway.embed(texts, *, input_type='passage'); retrieve passes 'query' for the query — NVIDIA nv-embedqa models require input_type — cost: none
+Task 4: dispatched (base 02b9968, sonnet)
+Task 4: implementer reports no RED captured (tests written after code); stream() mid-stream failure raises LLMUnavailable (accepted: stream unused in P1 per R6)
+Ruling R15: auth-refused notice speaks (speak=True, once) — spec says every failure is spoken once — cost: one spoken line when a key is bad
+Task 4: minor (deferred): dedupe ignores level/speak; subscribe() has no unsubscribe and unbounded queues (revisit in Task 10); test_falls_back_on_429 doesn't assert cooldown; no test for unknown provider in validate()
+Task 4: fix round 1/5 (5 addressed, 0 open; commits 304cb24..9b7e36a)
+Task 4: minor (deferred): _first_success catches AttributeError broadly (could mask bugs in call())
+Task 4: complete (commits 02b9968..9b7e36a, review clean after 1 fix round)
+Ruling R16: MemoryStore redacts text on every write (facts and episodes) — defense in depth for 'never stored' — cost: a pack fact with a code-like number reads [redacted]
+Task 5: dispatched (base 9b7e36a, sonnet)
+Task 5: complete (commits 9b7e36a..a7b4e83, review clean)
+Task 5: minor (carried into Task 7): upsert_fact read-compare-write without lock; upsert can rewrite origin learned/owner->pack. minor (deferred): import not one transaction; section/source not redacted; tests touch store._db
+Ruling R17: embeddings cached under the embed chain's first usable model id; vectors of a different length than the query's are ignored; retrieve() gets warm_embeddings() for startup — cost: a fallback embed model's vectors are not reused
+Task 6: dispatched (base a7b4e83, sonnet)
+Task 6: implementer reports no separate RED; stale-dimension cache not re-embedded (per R17)
+Ruling R18: private facts are never embedded (not sent to the embed provider ahead of need); private facts reach retrieve only via FTS — spec says private facts go to the AI only when needed — cost: private facts found by keyword only
+Task 6: minor (deferred): embed fallback model vectors cached under first model id; stale wrong-length vectors never re-embedded; gateway untyped (no Protocol); per-query renormalization loop; warm_embeddings errors must be surfaced by caller (Task 9)
+Task 6: fix round 1/5 (5 addressed, 0 open; commits 42b1c0d..2b004eb)
+Task 6: complete (commits a7b4e83..2b004eb, review clean after 1 fix round)
+Ruling R19: learning may update/retire only learned and owner facts; corrections to pack facts are added as new learned facts (the owner edits the pack) — reimport would otherwise revert them — cost: possible contradicting facts until pack edited
+Ruling R20: learn_from_turn skips the AI call when owner_text has fewer than 4 words or was an explicit capture; max 5 changes per turn; a learned fact is private when wants_private(its text) — saves free-tier calls — cost: tiny turns never teach
+Task 7: dispatched (base 2b004eb, sonnet)
+Task 7: complete (commits 2b004eb..2fff781, review clean)
+Task 7: minor (deferred): skipped AI updates/retires not logged; episodes logged after all mutations (partial failure loses log); AI section not redacted; retire_fact doesn't take the store lock
+Ruling R21: tool schema arg is the OpenAI function object {description, parameters}; non-core tools return {'error': ...} in P1 (dispatch arrives in Phase 3); tool exceptions become {'error': redacted message} and the loop continues — cost: none
+Ruling R22: sentence splitting for the brain lives in jarvis_shared.speech_text.split_sentences (abbreviation-safe: Mr., Mrs., Dr., St., e.g., i.e.) — cost: none
+Task 8: dispatched (base 2fff781, sonnet)
+Task 8: implementer reports no separate RED; short report
+Ruling R23: Brain stores explicit 'remember…' captures directly via remember_text before the AI call — learning skips those turns (R20), so relying on the model to call the tool could lose them — cost: none
+Ruling R24: Gateway all-fail notice posts speak=False; the brain speaks LLMUnavailable.spoken in-turn; auth-refused stays speak=True — avoids the outage line twice — cost: an outage outside any turn (background learning) is only on /status
+Task 8: minor (deferred): recall's private gate uses the model's query (model could unlock private facts with a keyword); tools still run on the last allowed round
+Task 8: fix round 1/5 (11 addressed, 0 open; commits ef1140c..1d1b80f)
+Task 8: minor (deferred): a model calling remember after R23 pre-save could store the fact twice; catch-all log content untested
+Task 8: complete (commits 2fff781..1d1b80f, review clean after 1 fix round)
+Ruling R25: core __main__ treats a missing secrets.toml as empty Secrets (setup mode) so /setup can run first — cost: core starts unconfigured, says so
+Ruling R26: utterances from a device that isn't the voice owner are ignored; a reconnect with the same device_id replaces the old socket (old closed 4409); first message must be DeviceHello within 10 s (else 4400); bad key 4401 — cost: none
+Ruling R27: /health returns the plan's JSON publicly — it holds no secrets or personal data (device ids pc/lenovo, counts, provider status) — cost: minor info exposure; final review may tighten
+Task 9: dispatched (base 1d1b80f, sonnet)
+Task 9: httpx2 dev dep verified (starlette 1.10 testclient requires it; author Tom Christie). Removed stray untracked red.txt.
+Ruling R28: startup failures speak; undelivered spoken notices are buffered (10) and delivered to the next voice owner — spec: every failure spoken once — cost: stale notices may be spoken late
+Ruling R29: uvicorn ws_max_size=64 KiB, ws_ping_interval=5, ws_ping_timeout=5 — 400 MB RSS limit and fast Lenovo takeover — cost: a slow link may be dropped sooner
+Ruling R30: reviewer Minors 1-5 and test gaps upgraded into the loop because they bear on the review focus (handoff/interrupts) — cost: one more fix round
+Task 9: minor (deferred): store not closed / NoticeBoard subscribed at build time (no unsubscribe); validate() delays startup up to ~30 s; /health getattr duck-typing for fakes; provider_status setdefault never downgrades and HTTP-error path untested; empty-final ReplyChunk built three times; commit trailers vary by implementer model
+Task 9: fix round 1/5 (6 addressed, 0 open; commits 756866f..bf97b0a)
+Task 9: minor (carried into Task 10): _flush_pending read-send-popleft race can double-send / IndexError; hub.attach outside try in device_ws; owner-change cancel without only_device. minor (deferred): unused import time in test_app; out-of-order buffered notices possible
+Task 9: complete (commits 1d1b80f..bf97b0a, review clean after 1 fix round)
+Ruling R31: /setup requires a one-time setup token that core writes to data/setup-token (mode 600) at startup while no password is set; the install script prints it — a public VPS setup page is otherwise claimable by anyone first — cost: one extra step for the owner
+Ruling R32: lockout keys on the client IP = LAST X-Forwarded-For entry when the direct peer is loopback (Caddy overwrites XFF), else the peer address — cost: wrong if a different proxy is used
+Ruling R33: setup is two-step (save pending -> confirm with a valid TOTP code, then write secrets.toml preserving device_keys, mode 600); after confirm, create_app's restart hook runs so the new keys load (systemd Restart=always) — cost: brief restart
+Task 10: dispatched (base bf97b0a, sonnet)
+Ruling R34: security upgrades into Task 10's loop — device keys < 16 chars rejected; fsync secrets write; TOTP replay rejection; global-lockout spoken notice; pinned forwarded_allow_ips; docs/openapi off; /health detail only for loopback or logged-in (replaces R27); no-store + anti-framing headers — internet-facing code — cost: one fix round
+Task 10: minor (deferred): duplicated inline <style> across templates; broad pytest.raises in attach test; password_set() checks hash only; no request body cap (Caddy in Task 14 should set one); exit code 0 on restart requires systemd Restart=always (Task 14)
+Task 10: fix round 1/5 (8 addressed, 0 open; commits 00630d1..bc2baf3)
+Task 10: minor (deferred): lockout-expiry tests lost ~60 s boundary precision; correct TOTP with wrong password burns the code; no test for no-store on /setup; unused t= in test; import order; client_ip duplicates uvicorn proxy rewrite; LOCKED_NOTICE says 'an hour' for a sliding window; setup pending slot never expires
+Task 10: complete (commits bf97b0a..bc2baf3, review clean after 1 fix round)
+Ruling R35: Link exposes voice_active (from HelloAck/VoiceRole); close 4401 -> one spoken 'The server refused my key, sir. Run the installer again.' and retry every 60 s; websockets client ping_interval=5, ping_timeout=5, max_size=64 KiB — cost: none
+Task 11: dispatched (base bc2baf3, sonnet)
+Task 11: implementer DONE (d7e84a5; 234 passed, 1 skipped)
+Ruling R36: a 4401 refusal is not an outage — it suppresses the 'lost the server' notice and only speaks the refused-key line; 4400/4409 use normal backoff; Link gains outage_after_s=10 kwarg for tests — cost: owner hears no 'lost' line during a key refusal (the refused line covers it)
+Task 11: review dispatched (sonnet, package review-bc2baf3..d7e84a5.diff)
+Task 11: review STOPPED at usage limit (no verdict yet) — RESUME HERE: if task-11-findings-r1.md is missing or incomplete, re-run the review package bc2baf3..d7e84a5 and re-dispatch the task reviewer (same prompt: brief, report, package, rulings R3/R9/R35/R36, focus 'VPS drop')
+Task 12 prep: Piper model = C:/Users/patel/Hail mary/backend/models/jarvis-high.onnx (+ .onnx.json; silero_vad.onnx and smart-turn-v3.2-cpu.onnx also there for Task 13). Reuse from C:/Users/patel/New folder/anexis_voice: speech.py TextToSpeech (L73-117: PiperVoice.load use_cuda with CPU fallback, SynthesisConfig, synthesize->audio_float_array), audio.py Player (L39-110: thread-locked deque, read/clear/pause), text.py chunkers (L35-82 and L97-141). anexis deps: piper-tts>=1.3, onnxruntime-gpu>=1.20, soxr, sounddevice.
