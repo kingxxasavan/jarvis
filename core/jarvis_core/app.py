@@ -68,7 +68,7 @@ def create_app(
             await hub.deliver_notice(await notice_queue.get())
 
     async def startup_work() -> asyncio.Task | None:
-        if not secrets.web_password_hash:
+        if settings.server.web and not secrets.web_password_hash:
             try:
                 ensure_setup_token(setup_token_path)
                 notices.post(NOT_SET_UP, "warn", speak=True)
@@ -144,10 +144,11 @@ def create_app(
             response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
         return response
 
-    app.include_router(make_router(
-        secrets=secrets, secrets_path=secrets_path, setup_token_path=setup_token_path,
-        restart=restart, clock=clock, notices=notices, sessions=sessions, health=health_data,
-    ))
+    if settings.server.web:
+        app.include_router(make_router(
+            secrets=secrets, secrets_path=secrets_path, setup_token_path=setup_token_path,
+            restart=restart, clock=clock, notices=notices, sessions=sessions, health=health_data,
+        ))
 
     @app.websocket("/ws/device")
     async def device_ws(ws: WebSocket) -> None:

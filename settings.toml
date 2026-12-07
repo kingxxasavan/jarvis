@@ -13,6 +13,7 @@ nvidia = "https://integrate.api.nvidia.com/v1"
 [server]
 host = "127.0.0.1"
 port = 8765
+web = false  # the PC and Lenovo come in over SSH; no login website
 
 [listen]
 barge_in_ms = 250

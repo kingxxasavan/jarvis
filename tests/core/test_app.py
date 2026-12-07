@@ -447,3 +447,34 @@ def test_restart_hook_stops_the_uvicorn_server(monkeypatch, tmp_path):
     assert server.should_exit is False
     seen["restart"]()
     assert server.should_exit is True
+
+
+def test_web_off_has_no_pages_no_token_no_nag(brain, board, tmp_path):
+    # Devices come in over SSH: no website, no setup token, nothing spoken about setup.
+    from pydantic import SecretStr
+    from jarvis_shared.config import ServerSettings
+
+    from jarvis_core.web import NOT_SET_UP
+
+    secrets = Secrets(device_keys={k: SecretStr(v) for k, v in KEYS.items()})
+    token = tmp_path / "setup-token"
+    app = create_app(
+        Settings(server=ServerSettings(web=False)), secrets, brain=brain, store=object(),
+        gateway=FakeGateway(), notices=board, hello_timeout_s=0.3, setup_token_path=token)
+    with TestClient(app, client=("127.0.0.1", 1)) as c:
+        for page in ("/setup", "/login", "/status"):
+            assert c.get(page).status_code == 404, page
+        assert c.get("/health").status_code == 200
+        with c.websocket_connect("/ws/device") as ws:
+            assert isinstance(hello(ws, "pc1", "pc"), p.HelloAck)
+    assert not token.exists()
+    assert NOT_SET_UP not in [n.text for n in board.recent()]
+
+
+def test_repo_settings_turn_the_website_off():
+    from pathlib import Path
+
+    from jarvis_shared.config import load_settings
+
+    settings = load_settings(Path(__file__).resolve().parents[2] / "settings.toml")
+    assert settings.server.web is False

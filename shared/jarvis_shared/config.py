@@ -22,6 +22,7 @@ class LlmSettings(BaseModel):
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8765
+    web: bool = True  # login, setup and status pages; off when devices come in over SSH
 
 
 class ListenSettings(BaseModel):
