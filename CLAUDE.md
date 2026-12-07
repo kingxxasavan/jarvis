@@ -8,7 +8,7 @@ Savan's personal Jarvis: a voice-first assistant spread over three machines (Ubu
 2. `NEXT-STEPS.md`: what is built and what is left, in order.
 3. `docs/2026-12-06-jarvis-design.md`: the approved design (the authority when documents disagree).
 4. `docs/superpowers/plans/`: the master plan (all phases) and the Phase 1 task plan.
-5. `docs/build-log.md`: every ruling (R1–R53) and the deferred small fixes.
+5. `docs/build-log.md`: every ruling (R1–R53, plus the server installer run) and the deferred small fixes.
 6. `docs/build-process/`: the global constraints and the rules implementers and reviewers followed.
 
 ## Hard rules
