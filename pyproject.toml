@@ -1,0 +1,28 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["jarvis-shared", "jarvis-core", "jarvis-agent"]
+
+[tool.uv.workspace]
+members = ["shared", "core", "agent"]
+
+[tool.uv.sources]
+jarvis-shared = { workspace = true }
+jarvis-core = { workspace = true }
+jarvis-agent = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = ["hardware: needs real audio/GPU hardware; skipped in CI"]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

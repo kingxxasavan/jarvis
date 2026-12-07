@@ -1,0 +1,24 @@
+[llm]
+cooldown_s = 60
+
+[llm.chains]
+fast = ["ollama:gemma4:31b", "nvidia:nvidia/nemotron-3-ultra-550b-a55b"]
+deep = ["ollama:gpt-oss:120b", "nvidia:nvidia/nemotron-3-ultra-550b-a55b"]
+embed = ["nvidia:nvidia/llama-3.2-nv-embedqa-1b-v2"]
+
+[providers]
+ollama = "https://ollama.com/v1"
+nvidia = "https://integrate.api.nvidia.com/v1"
+
+[server]
+host = "127.0.0.1"
+port = 8765
+
+[listen]
+barge_in_ms = 250
+follow_up_s = 8
+wake_threshold = 0.5
+
+[memory]
+db_path = "data/memory.sqlite"
+pack_dir = "memory/memory-pack"
