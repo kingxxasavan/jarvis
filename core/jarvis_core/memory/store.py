@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -94,6 +95,7 @@ class MemoryStore:
     def __init__(self, path: Path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
@@ -111,6 +113,10 @@ class MemoryStore:
         return self._db.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
 
     def upsert_fact(self, f: Fact) -> Literal["added", "updated", "unchanged"]:
+        with self._lock:
+            return self._upsert(f)
+
+    def _upsert(self, f: Fact) -> Literal["added", "updated", "unchanged"]:
         text = redact(f.text)
         old = self.get_fact(f.id)
         if old is None:
@@ -121,6 +127,8 @@ class MemoryStore:
             )
             self._db.commit()
             return "added"
+        if f.origin == "pack" and old.origin in ("learned", "owner"):
+            return "unchanged"  # a pack import never overwrites what Jarvis or the owner wrote
         same = (
             not old.retired and old.section == f.section and old.text == text
             and old.confidence == f.confidence and old.source == f.source
@@ -203,3 +211,16 @@ class MemoryStore:
             (_now(), kind, redact(text), device),
         )
         self._db.commit()
+
+    def episodes(self, kind: str, since: datetime) -> list[dict]:
+        """Episodes of one kind at or after `since` (naive means UTC), oldest first."""
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+        rows = self._db.execute(
+            "SELECT ts, kind, text, device FROM episodes WHERE kind=? ORDER BY id", (kind,)
+        )
+        return [
+            {"ts": ts, "kind": k, "text": text, "device": device}
+            for ts, k, text, device in rows
+            if datetime.fromisoformat(ts) >= since
+        ]
