@@ -1,0 +1,31 @@
+import pytest
+
+from jarvis_agent.config import load_agent_config, load_agent_key
+from jarvis_shared.config import ConfigError
+
+
+def test_loads_example_config():
+    cfg = load_agent_config("agent/agent.example.toml")
+    assert cfg.link.url == "wss://your-domain/ws/device"
+    assert (cfg.link.device_id, cfg.link.role) == ("pc", "pc")
+    assert (cfg.listen.barge_in_ms, cfg.listen.follow_up_s, cfg.listen.wake_threshold) == (250, 8, 0.5)
+
+
+def test_key_loaded_as_secret(tmp_path):
+    p = tmp_path / "s.toml"
+    p.write_text('key = "abc123"\n')
+    key = load_agent_key(p)
+    assert key.get_secret_value() == "abc123"
+    assert "abc123" not in repr(key)
+
+
+def test_missing_files_and_empty_key_raise_spoken_errors(tmp_path):
+    with pytest.raises(ConfigError) as e:
+        load_agent_config(tmp_path / "nope.toml")
+    assert "sir" in e.value.spoken
+    with pytest.raises(ConfigError):
+        load_agent_key(tmp_path / "nope.toml")
+    p = tmp_path / "s.toml"
+    p.write_text('key = ""\n')
+    with pytest.raises(ConfigError):
+        load_agent_key(p)

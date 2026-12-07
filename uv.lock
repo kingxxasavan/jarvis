@@ -311,12 +311,14 @@ source = { editable = "agent" }
 dependencies = [
     { name = "jarvis-shared" },
     { name = "pydantic" },
+    { name = "websockets" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "jarvis-shared", editable = "shared" },
     { name = "pydantic", specifier = ">=2.7" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 
 [[package]]

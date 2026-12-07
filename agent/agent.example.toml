@@ -1,0 +1,9 @@
+[link]
+url = "wss://your-domain/ws/device"
+device_id = "pc"
+role = "pc"
+
+[listen]
+barge_in_ms = 250
+follow_up_s = 8
+wake_threshold = 0.5

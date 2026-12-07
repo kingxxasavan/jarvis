@@ -11,3 +11,4 @@ agent/models/
 *.sqlite-*
 secrets.toml.*
 .secrets*
+agent.toml

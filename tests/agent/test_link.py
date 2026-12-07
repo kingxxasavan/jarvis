@@ -1,0 +1,259 @@
+"""Agent link tests against a real local websockets server speaking the protocol."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+
+import pytest
+from websockets.asyncio.server import serve
+
+from jarvis_agent.link import Link
+from jarvis_shared.protocol import (
+    DeviceHello,
+    HelloAck,
+    Notice,
+    Utterance,
+    VoiceRole,
+    dump,
+    parse,
+)
+
+LOST = "I've lost the server, sir. Still trying."
+BACK = "Back online."
+REFUSED = "The server refused my key, sir. Run the installer again."
+
+
+class FakeCore:
+    def __init__(self, *, voice_active: bool = True, refuse: bool = False) -> None:
+        self.voice_active = voice_active
+        self.refuse = refuse
+        self.port = 0
+        self.connections = 0
+        self.hellos: list[DeviceHello] = []
+        self.received: list = []
+        self.down = False  # answer 503 instead of upgrading (fast "server down")
+        self._server = None
+        self._ws = None
+
+    async def start(self) -> None:
+        self._server = await serve(
+            self._handler, "127.0.0.1", self.port, process_request=self._gate)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        self._server.close()
+        await self._server.wait_closed()
+        self._ws = None
+
+    def _gate(self, connection, request):
+        if self.down:
+            return connection.respond(503, "down")
+        return None
+
+    async def go_down(self) -> None:
+        self.down = True
+        if self._ws is not None:
+            await self._ws.close(1011)
+
+    async def _handler(self, ws) -> None:
+        self.connections += 1
+        hello = parse(await ws.recv())
+        assert isinstance(hello, DeviceHello)
+        self.hellos.append(hello)
+        if self.refuse:
+            await ws.close(4401, "bad key")
+            return
+        await ws.send(dump(HelloAck(ok=True, voice_active=self.voice_active)))
+        self._ws = ws
+        async for raw in ws:
+            self.received.append(parse(raw))
+
+    async def push(self, msg) -> None:
+        await self._ws.send(msg if isinstance(msg, str) else dump(msg))
+
+    async def drop(self) -> None:
+        await self._ws.close(1011)
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}"
+
+
+class FakeTime:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, s: float) -> None:
+        self.sleeps.append(s)
+        self.now += s
+        await asyncio.sleep(0.005)  # let real IO progress
+
+
+async def until(pred, timeout: float = 5.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not pred():
+        if loop.time() > end:
+            raise AssertionError("condition not reached in time")
+        await asyncio.sleep(0.005)
+
+
+@pytest.fixture
+async def core():
+    c = FakeCore()
+    await c.start()
+    yield c
+    with contextlib.suppress(Exception):
+        await c.stop()
+
+
+@pytest.fixture
+def ft() -> FakeTime:
+    return FakeTime()
+
+
+@contextlib.asynccontextmanager
+async def running(link: Link):
+    task = asyncio.create_task(link.run())
+    try:
+        yield task
+    finally:
+        await link.stop()
+        await asyncio.wait_for(task, 5)
+
+
+def make(core: FakeCore, ft: FakeTime, notices: list[str], **kw) -> Link:
+    return Link(
+        core.url, "pc", "pc", "secret-key", notices.append,
+        clock=ft.clock, sleep=ft.sleep, **kw,
+    )
+
+
+async def test_connects_sends_hello_and_delivers_ack(core, ft):
+    notices: list[str] = []
+    link = make(core, ft, notices)
+    async with running(link):
+        ack = await asyncio.wait_for(link.inbox.get(), 5)
+        assert isinstance(ack, HelloAck) and ack.ok
+        assert link.connected and link.voice_active
+        assert core.hellos[0].device_id == "pc" and core.hellos[0].key == "secret-key"
+        assert await link.send(Utterance(
+            device_id="pc", utterance_id="u1", text="hi", wake=True, ended_at=1.0))
+        await until(lambda: core.received)
+        assert core.received[0].text == "hi"
+    assert notices == []
+    assert not link.connected
+
+
+async def test_reconnects_after_server_restart(core, ft):
+    link = make(core, ft, [])
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.stop()
+        await until(lambda: not link.connected)
+        await core.start()
+        await until(lambda: link.connected)
+        assert core.connections >= 1
+
+
+async def test_lost_notice_once_during_15s_outage_then_back_online(core, ft):
+    notices: list[str] = []
+    link = make(core, ft, notices)
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.go_down()
+        await until(lambda: ft.now >= 40)  # well past 15 s of fake time
+        assert notices == [LOST]
+        core.down = False
+        await until(lambda: link.connected)
+        assert notices == [LOST, BACK]
+        # a later healthy period adds nothing
+        await asyncio.sleep(0.05)
+        assert notices == [LOST, BACK]
+
+
+async def test_send_while_offline_returns_false(core, ft):
+    link = make(core, ft, [])
+    msg = Notice(text="x", level="info", speak=False)
+    assert await link.send(msg) is False  # never connected
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.go_down()
+        await until(lambda: not link.connected)
+        assert await link.send(msg) is False
+        assert core.received == []
+
+
+async def test_backoff_sequence_and_reset(core, ft):
+    core.down = True
+    link = make(core, ft, [], outage_after_s=1e9)
+    async with running(link):
+        await until(lambda: len(ft.sleeps) >= 6)
+        assert ft.sleeps[:6] == [1, 2, 5, 10, 30, 30]
+        core.down = False
+        await until(lambda: link.connected)
+        await core.go_down()
+        await until(lambda: not link.connected)
+        n = len(ft.sleeps)
+        await until(lambda: len(ft.sleeps) > n)
+        assert ft.sleeps[n] == 1  # reset after a successful ack
+
+
+async def test_refused_key_notice_once_and_60s_retry(ft):
+    core = FakeCore(refuse=True)
+    await core.start()
+    notices: list[str] = []
+    link = make(core, ft, notices)
+    try:
+        async with running(link):
+            await until(lambda: len(ft.sleeps) >= 3)
+            assert ft.sleeps[:3] == [60, 60, 60]
+            assert notices == [REFUSED]  # once, and no "lost the server"
+            assert not link.connected
+    finally:
+        await core.stop()
+
+
+async def test_voice_active_follows_ack_then_voice_role(ft):
+    core = FakeCore(voice_active=False)
+    await core.start()
+    link = make(core, ft, [])
+    try:
+        async with running(link):
+            await until(lambda: link.connected)
+            assert link.voice_active is False
+            await core.push(VoiceRole(active=True))
+            await until(lambda: link.voice_active)
+            await core.push(VoiceRole(active=False))
+            await until(lambda: not link.voice_active)
+    finally:
+        await core.stop()
+
+
+async def test_malformed_server_message_is_skipped(core, ft):
+    link = make(core, ft, [])
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.push("this is not json")
+        await core.push('{"type": "nonsense"}')
+        await core.push(Notice(text="after", level="info", speak=True))
+        got = []
+        while not got or not isinstance(got[-1], Notice):
+            got.append(await asyncio.wait_for(link.inbox.get(), 5))
+        assert got[-1].text == "after"
+        assert link.connected and core.connections == 1
+
+
+async def test_short_blip_produces_no_notices(core, ft):
+    notices: list[str] = []
+    link = make(core, ft, notices)
+    async with running(link):
+        await until(lambda: link.connected)
+        await core.drop()
+        await until(lambda: core.connections == 2 and link.connected)
+        assert ft.now < 10
+        assert notices == []
