@@ -33,10 +33,10 @@ def test_modelref_parse_splits_first_colon():
 async def test_falls_back_on_429():
     def h(req):
         return httpx.Response(429) if req.url.host == "o.test" else ok("second")
-    gw, _ = make(h)
+    gw, board = make(h)
     r = await gw.chat("fast", [{"role": "user", "content": "x"}])
     assert r.text == "second" and r.model == ModelRef("nvidia", "b")
-    assert gw.notices is _
+    assert gw.notices is board
 
 
 async def test_falls_back_on_timeout():
@@ -109,6 +109,7 @@ async def test_auth_failure_moves_on_and_posts_once():
     await gw.chat("fast", [])
     msgs = [n.text for n in board.recent()]
     assert msgs == ["The ollama key was refused, sir."]
+    assert board.recent()[0].speak is True
 
 
 async def test_other_4xx_moves_on_without_cooldown():
@@ -215,3 +216,77 @@ async def test_stream_yields_and_falls_back_on_slow_first_token():
     gw, _ = make(h, ttft_timeouts={"fast": 0.05})
     out = [p async for p in gw.stream("fast", [])]
     assert out == ["Hel", "lo"]
+
+
+async def test_client_has_no_httpx_default_timeout_and_slow_reply_ok():
+    async def h(req):
+        await asyncio.sleep(0.3)
+        return ok("slow")
+    gw, _ = make(h, timeouts={"fast": 1.0})
+    t = gw._client("ollama").timeout
+    assert t.read is None and t.connect is None
+    assert (await gw.chat("fast", [])).text == "slow"
+
+
+async def test_reply_slower_than_chain_limit_fails_over():
+    async def h(req):
+        await asyncio.sleep(1.5 if req.url.host == "o.test" else 0)
+        return ok("fast")
+    gw, _ = make(h, timeouts={"fast": 1.0})
+    assert (await gw.chat("fast", [])).model.provider == "nvidia"
+
+
+async def test_stream_headers_delayed_past_first_token_limit_falls_back():
+    async def h(req):
+        if req.url.host == "o.test":
+            await asyncio.sleep(1)
+            return httpx.Response(200, text=sse("late"))
+        return httpx.Response(200, text=sse("ok"))
+    gw, _ = make(h, ttft_timeouts={"fast": 0.1})
+    assert [p async for p in gw.stream("fast", [])] == ["ok"]
+
+
+async def test_stream_mid_stream_stall_raises_instead_of_hanging():
+    async def body():
+        yield sse("one").removesuffix("data: [DONE]" + chr(10)*2).encode()
+        await asyncio.sleep(5)
+        yield b"data: [DONE]"
+
+    def h(req):
+        return httpx.Response(200, content=body())
+    gw, _ = make(h, timeouts={"fast": 0.3}, ttft_timeouts={"fast": 0.1})
+    got = []
+    with pytest.raises(LLMUnavailable):
+        async for p in gw.stream("fast", []):
+            got.append(p)
+    assert got == ["one"]
+
+
+async def test_malformed_responses_fall_back_without_cooldown():
+    bad = [
+        {"choices": [{"message": None}]},
+        {"choices": [{"message": {"tool_calls": ["nope"]}}]},
+        {"choices": [{"message": {"tool_calls": [{"function": None}]}}]},
+    ]
+    for payload in bad:
+        calls = []
+
+        def h(req, payload=payload):
+            calls.append(req.url.host)
+            return httpx.Response(200, json=payload) if req.url.host == "o.test" else ok("n")
+        gw, _ = make(h)
+        assert (await gw.chat("fast", [])).text == "n"
+        await gw.chat("fast", [])
+        assert calls == ["o.test", "n.test", "o.test", "n.test"]
+
+    def he(req):
+        return httpx.Response(200, json={"data": ["x"]})
+    gw, _ = make(he, chains={"embed": ["nvidia:e"]})
+    with pytest.raises(LLMUnavailable):
+        await gw.embed(["a"])
+
+
+async def test_no_candidates_reason():
+    gw, _ = make(lambda r: ok(), chains={"fast": []})
+    with pytest.raises(LLMUnavailable, match="no models configured"):
+        await gw.chat("fast", [])

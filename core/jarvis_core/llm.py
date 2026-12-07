@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -54,17 +55,20 @@ class ChatResult:
     model: ModelRef
 
 
-@dataclass
 class _Failed(Exception):
-    reason: str
-    cooldown: bool = False
-    auth: bool = False
+    def __init__(self, reason: str, *, cooldown: bool = False, auth: bool = False) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.cooldown = cooldown
+        self.auth = auth
 
 
 def _parse_tool_calls(message: dict) -> list[ToolCall]:
     calls: list[ToolCall] = []
     for i, tc in enumerate(message.get("tool_calls") or []):
-        fn = tc.get("function") or {}
+        fn = tc.get("function")
+        if not isinstance(fn, dict):
+            raise ValueError("malformed tool call")
         raw = fn.get("arguments")
         if isinstance(raw, dict):
             args = raw
@@ -114,6 +118,7 @@ class Gateway:
             client = httpx.AsyncClient(
                 base_url=self._settings.providers[provider].rstrip("/") + "/",
                 transport=self._transport,
+                timeout=None,  # asyncio.wait_for owns the limits, not httpx's 5 s default
             )
             self._clients[provider] = client
         return client
@@ -145,7 +150,7 @@ class Gateway:
         if failed.cooldown:
             self._cooldown_until[ref] = self._clock() + self._settings.llm.cooldown_s
         if failed.auth:
-            self.notices.post(f"The {ref.provider} key was refused, sir.", "error")
+            self.notices.post(f"The {ref.provider} key was refused, sir.", "error", speak=True)
 
     @staticmethod
     def _classify_status(status: int) -> _Failed | None:
@@ -185,13 +190,16 @@ class Gateway:
         self, chain: str, call: Callable[[ModelRef], Awaitable[T]]
     ) -> T:
         errors: list[str] = []
-        for ref in self._candidates(chain):
+        candidates = self._candidates(chain)
+        if not candidates:
+            errors.append("no models configured")
+        for ref in candidates:
             try:
                 return await call(ref)
             except _Failed as failed:
                 self._note_failure(ref, failed)
                 errors.append(f"{ref}: {failed.reason}")
-            except (ValueError, KeyError, TypeError, IndexError):
+            except (ValueError, KeyError, TypeError, IndexError, AttributeError):
                 errors.append(f"{ref}: malformed response")
         raise self._give_up(errors)
 
@@ -272,24 +280,35 @@ class Gateway:
 
     async def stream(self, chain: str, messages: list[dict]) -> AsyncIterator[str]:
         ttft = self._ttft.get(chain, DEFAULT_TTFT_TIMEOUTS["deep"])
+        chunk_limit = self._chat_timeout(chain)
         errors: list[str] = []
-        for ref in self._candidates(chain):
+        candidates = self._candidates(chain)
+        if not candidates:
+            errors.append("no models configured")
+        for ref in candidates:
             body = {"model": ref.model, "messages": messages, "stream": True}
             started = False
             try:
-                async with self._client(ref.provider).stream(
-                    "POST", "chat/completions", json=body, headers=self._headers(ref.provider)
-                ) as resp:
-                    failed = self._classify_status(resp.status_code)
-                    if failed:
-                        raise failed
-                    lines = resp.aiter_lines()
-                    first = await asyncio.wait_for(_next_delta(lines), ttft)
+                async with contextlib.AsyncExitStack() as stack:
+                    async def open_and_first() -> tuple[str | None, AsyncIterator[str]]:
+                        resp = await stack.enter_async_context(
+                            self._client(ref.provider).stream(
+                                "POST", "chat/completions", json=body,
+                                headers=self._headers(ref.provider),
+                            )
+                        )
+                        failed = self._classify_status(resp.status_code)
+                        if failed:
+                            raise failed
+                        lines = resp.aiter_lines()
+                        return await _next_delta(lines), lines
+
+                    first, lines = await asyncio.wait_for(open_and_first(), ttft)
                     if first is None:
                         raise _Failed("empty stream")
                     started = True
                     yield first
-                    while (piece := await _next_delta(lines)) is not None:
+                    while (piece := await asyncio.wait_for(_next_delta(lines), chunk_limit)) is not None:
                         yield piece
                     return
             except (TimeoutError, httpx.TimeoutException):
