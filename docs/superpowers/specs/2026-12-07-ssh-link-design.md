@@ -50,7 +50,7 @@ no password, no QR, no device keys. With web on: as before.
 
 **server/add-device.sh ROLE** (run as root over SSH by the PC installer). stdin: the PC's public key on the
 first line, then optionally a base64 tar.gz of `memory-pack/`. It makes the system user `jarvistunnel`
-(no shell), writes `restrict,port-forwarding,permitopen="127.0.0.1:8765" <key> jarvis-<role>` into its
+(no shell), writes `restrict,port-forwarding,permitlisten="127.0.0.1:1",permitopen="127.0.0.1:8765" <key> jarvis-<role>` into its
 authorized_keys (replacing that role's old line), unpacks the pack into /opt/jarvis/memory/ if sent, makes
 the device key with `jarvis_core.pair --quiet`, restarts the core and prints only the device key on stdout.
 It warns if sshd has TCP forwarding off.

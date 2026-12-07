@@ -26,6 +26,7 @@ pack="$(cat)"
 if ! id "$TUNNEL_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$TUNNEL_HOME" --create-home --shell /usr/sbin/nologin "$TUNNEL_USER"
 fi
+usermod -p '*' "$TUNNEL_USER"  # no password, but not "locked": sshd turns locked users away
 put_key "$TUNNEL_HOME/.ssh/authorized_keys" "$ROLE" "$(tunnel_line "$ROLE" "$key")"
 chmod 700 "$TUNNEL_HOME/.ssh"
 chown -R "$TUNNEL_USER:$TUNNEL_USER" "$TUNNEL_HOME/.ssh"

@@ -82,7 +82,7 @@ def test_clean_pubkey():
 
 def test_tunnel_line():
     out = lib("tunnel_line", "pc", KEY).stdout.strip()
-    assert out == 'restrict,port-forwarding,permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc"
+    assert out == 'restrict,port-forwarding,permitlisten="127.0.0.1:1",permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc"
 
 
 def test_put_key_replaces_only_that_role(tmp_path):
@@ -144,6 +144,7 @@ def test_add_device_flow(tmp_path):
     (app / ".venv/bin").mkdir(parents=True)
     stub(app / ".venv/bin", "python", f'echo "python $*" >> {log}; echo DEVKEY-123')
     stub(bin_, "useradd", f'echo "useradd $*" >> {log}; mkdir -p "{home}"')
+    stub(bin_, "usermod", f'echo "usermod $*" >> {log}')
     stub(bin_, "runuser", 'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"')
     stub(bin_, "systemctl", f'echo "systemctl $*" >> {log}')
     stub(bin_, "sshd", 'echo "allowtcpforwarding no"')
@@ -155,10 +156,11 @@ def test_add_device_flow(tmp_path):
     assert out.returncode == 0, out.stderr
     assert out.stdout == "DEVKEY-123\n"  # only the key: the PC installer saves it unseen
     keys = (home / ".ssh/authorized_keys").read_text()
-    assert keys == 'restrict,port-forwarding,permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc\n"
+    assert keys == 'restrict,port-forwarding,permitlisten="127.0.0.1:1",permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc\n"
     assert (app / PACK).exists()
     calls = log.read_text()
     assert "pair pc pc" in calls and "--quiet" in calls and "systemctl restart jarvis-core" in calls
+    assert "usermod -p * jarvistunnel" in calls  # useradd leaves it locked ("!"); sshd refuses locked users
     assert "forwarding" in out.stderr  # sshd said forwarding is off: he is told
     bad = subprocess.run(["bash", str(app / "server/add-device.sh"), "pc"], input="ssh-rsa AAAA\n",
                          capture_output=True, text=True, env=env)

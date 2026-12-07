@@ -54,8 +54,9 @@ clean_pubkey() {
 }
 
 # The authorized_keys line for one machine: forwarding to the core's port and nothing else.
+# permitlisten names port 1, which this user can't bind, so -R gets nothing ("none" breaks the line).
 tunnel_line() {
-  printf 'restrict,port-forwarding,permitopen="127.0.0.1:%s" %s jarvis-%s\n' "$CORE_PORT" "$2" "$1"
+  printf 'restrict,port-forwarding,permitlisten="127.0.0.1:1",permitopen="127.0.0.1:%s" %s jarvis-%s\n' "$CORE_PORT" "$2" "$1"
 }
 
 # Put LINE in the authorized_keys FILE in place of that role's old line; other lines stay.
