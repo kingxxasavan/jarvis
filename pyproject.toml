@@ -4,6 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = ["jarvis-shared", "jarvis-core", "jarvis-agent"]
 
+[tool.uv]
+# The lock must download on the PC and Lenovo (Windows) and on the VPS (Linux), not just resolve.
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
 [tool.uv.workspace]
 members = ["shared", "core", "agent"]
 

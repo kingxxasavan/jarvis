@@ -63,3 +63,28 @@ def test_pc_installer_ends_a_leftover_tunnel_before_the_update():
 def test_ssh_key_is_never_committed():
     for path in ("agent.ssh_key", "agent.ssh_key.pub"):
         assert subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode == 0, path
+
+
+def test_every_locked_package_downloads_on_windows():
+    # uv locks for every platform but only checks downloads for the ones it's told to. The newest
+    # nvidia-cublas-cu12 (12.9.3.13) shipped Linux files only, so the PC installer's uv sync failed.
+    import tomllib
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    missing = []
+    for pkg in lock["package"]:
+        if "sdist" in pkg or pkg.get("source", {}).get("registry") is None:
+            continue  # builds anywhere, or it's one of ours
+        names = [w["url"].rsplit("/", 1)[-1] for w in pkg.get("wheels", [])]
+        if not any(n.endswith(("win_amd64.whl", "-none-any.whl")) for n in names):
+            missing.append(f"{pkg['name']}=={pkg['version']}")
+    assert missing == []
+
+
+def test_lock_must_work_on_the_pc_and_the_server():
+    import tomllib
+
+    uv = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["uv"]
+    envs = uv["required-environments"]
+    assert "sys_platform == 'win32' and platform_machine == 'AMD64'" in envs
+    assert "sys_platform == 'linux' and platform_machine == 'x86_64'" in envs
