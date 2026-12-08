@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JARVIS</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { --c:#3ee8ff; --c2:#0a84ff; --glow:rgba(62,232,255,.55); --dim:rgba(62,232,255,.16); --ink:#e6fbff; }
+  body.amber { --c:#ffb347; --c2:#ff6a00; --glow:rgba(255,170,60,.55); --dim:rgba(255,170,60,.16); --ink:#fff3e0; }
+  body.red   { --c:#ff4d5e; --c2:#ff1744; --glow:rgba(255,60,80,.6);  --dim:rgba(255,60,80,.18);  --ink:#ffe8ea; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; color:var(--c);
+               font-family:'Rajdhani','Segoe UI',sans-serif; transition:color .4s; }
+  .mono { font-family:'Share Tech Mono',Consolas,monospace; }
+  .topbar { position:absolute; left:0; right:0; top:0; height:44px; display:flex; align-items:center;
+            justify-content:space-between; padding:0 20px; letter-spacing:.3em; font-size:13px;
+            border-bottom:1px solid var(--dim); z-index:5; text-transform:uppercase; }
+  .topbar b { color:var(--ink); text-shadow:0 0 10px var(--glow); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--c);
+         box-shadow:0 0 10px var(--glow); margin-right:8px; }
+  .offline, .offline b { color:#ffb347; } .offline .dot { background:#ffb347; box-shadow:0 0 10px rgba(255,170,60,.6); }
+  .meter { width:90px; height:6px; border:1px solid var(--dim); display:inline-block; vertical-align:middle; margin-left:8px; }
+  .meter div { height:100%; width:0; background:var(--c); box-shadow:0 0 8px var(--glow); transition:width .08s; }
+  #stage { position:absolute; left:26%; right:26%; top:44px; bottom:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #label { position:absolute; left:0; right:0; bottom:9%; text-align:center; font-weight:700;
+           font-size:clamp(22px,3.4vw,44px); letter-spacing:.18em; color:var(--ink);
+           text-shadow:0 0 18px var(--glow); }
+  #sub { position:absolute; left:0; right:0; bottom:4.5%; text-align:center; font-size:12px;
+         letter-spacing:.25em; opacity:.6; text-transform:uppercase; }
+  .panel { position:absolute; top:64px; bottom:20px; width:25%; padding:12px 15px; overflow:hidden;
+           border:1px solid var(--dim); display:flex; flex-direction:column;
+           background:linear-gradient(180deg, rgba(14,24,30,.82), rgba(0,0,0,.82));
+           box-shadow:0 0 30px rgba(0,0,0,.6), inset 0 0 20px var(--dim); }
+  .panel::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; background:var(--c); box-shadow:0 0 14px var(--glow); }
+  #left { left:16px; } #right { right:16px; }
+  .panel h4 { margin:0 0 8px; font-size:11px; letter-spacing:.3em; font-weight:600; opacity:.85;
+              border-bottom:1px solid var(--dim); padding-bottom:6px; }
+  .scroll { flex:1; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--dim) transparent; }
+  .msg { margin:0 0 12px; padding:6px 10px; font-size:15px; line-height:1.3; color:var(--ink); border-left:2px solid var(--dim); }
+  .msg .who { display:block; font-size:10px; letter-spacing:.3em; color:var(--c); opacity:.8; margin-bottom:2px; }
+  .msg.you { border-left-color:var(--c); background:rgba(62,232,255,.06); }
+  .msg.jarvis { border-left-color:var(--c2); }
+  .note { margin:0 0 8px; padding:5px 8px; font-size:13px; line-height:1.25; color:var(--ink); border-left:2px solid var(--dim); word-break:break-word; }
+  .note .t { display:block; font-size:10.5px; opacity:.6; letter-spacing:.1em; }
+  .note.error { border-left-color:#ff4d5e; color:#ff9aa5; background:rgba(255,60,80,.08); }
+  .note.warning { border-left-color:#ffb347; color:#ffd596; }
+  .empty { opacity:.35; font-size:12px; letter-spacing:.2em; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div id="srv" class="offline"><span class="dot"></span>SERVER <b id="srvtxt">OFFLINE</b></div>
+  <div><b>J.A.R.V.I.S</b></div>
+  <div>MIC<span class="meter"><div id="meter"></div></span> &nbsp; <span class="mono" id="clock">--:--:--</span></div>
+</div>
+
+<div class="panel" id="left"><h4>CONVERSATION</h4><div class="scroll" id="conv"><div class="empty">NOTHING YET</div></div></div>
+<div id="stage"><canvas id="cv"></canvas><div id="label">STARTING</div><div id="sub"></div></div>
+<div class="panel" id="right"><h4>ERRORS &amp; NOTICES</h4><div class="scroll" id="notes"><div class="empty">ALL CLEAR</div></div></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const st = { state: 'starting', connected: false, error: null, mic: 0, lastError: 0, ws: false };
+  let smoothMic = 0;
+
+  const LABELS = { starting:'STARTING', loading:'STARTING', waiting:'SAY "HEY JARVIS"', hearing:'LISTENING',
+                   thinking:'THINKING', speaking:'SPEAKING', stopped:'STOPPED' };
+
+  function hhmm(iso) { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], {hour12:false}); }
+
+  function addConv(ev) {
+    const box = $('conv'); const empty = box.querySelector('.empty'); if (empty) empty.remove();
+    const who = ev.kind === 'heard' ? 'you' : 'jarvis';
+    const last = box.lastElementChild;
+    if (who === 'jarvis' && last && last.classList.contains('jarvis')) {  // chunks of one reply
+      last.querySelector('.txt').textContent += ' ' + ev.text;
+    } else {
+      const d = document.createElement('div'); d.className = 'msg ' + who;
+      const w = document.createElement('span'); w.className = 'who'; w.textContent = (who === 'you' ? 'YOU' : 'JARVIS') + ' · ' + hhmm(ev.t);
+      const t = document.createElement('span'); t.className = 'txt'; t.textContent = ev.text;
+      d.append(w, t); box.append(d);
+    }
+    while (box.children.length > 60) box.firstElementChild.remove();
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function addNote(ev, live) {
+    const box = $('notes'); const empty = box.querySelector('.empty'); if (empty) empty.remove();
+    const d = document.createElement('div'); d.className = 'note ' + ev.kind;
+    const t = document.createElement('span'); t.className = 't mono'; t.textContent = hhmm(ev.t) + ' · ' + ev.kind.toUpperCase();
+    d.append(t, document.createTextNode(ev.text));
+    box.prepend(d);  // newest on top
+    while (box.children.length > 100) box.lastElementChild.remove();
+    if (ev.kind === 'error' && live) st.lastError = Date.now();
+  }
+
+  function addEvent(ev, live) {
+    if (ev.kind === 'heard' || ev.kind === 'reply') addConv(ev);
+    else if (ev.kind !== 'info') addNote(ev, live);
+  }
+
+  function setServer(s) {
+    st.connected = !!s.connected; st.error = s.error || null;
+    $('srv').className = st.connected ? '' : 'offline';
+    $('srvtxt').textContent = st.connected ? 'ONLINE' : 'OFFLINE';
+  }
+
+  function refresh() {
+    const booting = st.state === 'starting' || st.state === 'loading';
+    const offline = !st.connected && !booting;
+    let label = LABELS[st.state] || st.state.toUpperCase();
+    if (offline && st.state === 'waiting') label = 'SERVER OFFLINE';
+    $('label').textContent = label;
+    $('sub').textContent = !st.ws ? 'HUD LINK LOST · RECONNECTING' : (offline && st.error ? st.error : '');
+    const recentErr = Date.now() - st.lastError < 10000;
+    const cls = recentErr ? 'red' : (offline || !st.ws ? 'amber' : '');
+    if (document.body.className !== cls) document.body.className = cls;
+  }
+
+  function apply(m) {
+    if (m.type === 'snapshot') {
+      $('conv').innerHTML = '<div class="empty">NOTHING YET</div>'; $('notes').innerHTML = '<div class="empty">ALL CLEAR</div>';
+      st.state = m.state; st.mic = m.mic_level || 0; setServer(m.server);
+      (m.events || []).forEach(e => addEvent(e, false));  // history does not tint the rings
+    } else if (m.type === 'event') addEvent(m.event, true);
+    else if (m.type === 'state') st.state = m.state;
+    else if (m.type === 'server') setServer(m.server);
+    else if (m.type === 'mic') st.mic = m.level;
+    refresh();
+  }
+
+  function connect() {
+    let ws;
+    try { ws = new WebSocket('ws://' + location.host + '/events'); } catch (e) { setTimeout(connect, 2000); return; }
+    ws.onopen = () => { st.ws = true; refresh(); };
+    ws.onmessage = e => { try { apply(JSON.parse(e.data)); } catch (_) {} };
+    ws.onclose = () => { st.ws = false; refresh(); setTimeout(connect, 2000); };
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
+  }
+
+  // ---- rings ----
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  let W = 0, H = 0;
+  function resize() { const dpr = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
+    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  window.addEventListener('resize', resize); resize();
+
+  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+  function draw(ts) {
+    const t = ts / 1000;
+    ctx.clearRect(0, 0, W, H);
+    const cx = W / 2, cy = H * 0.42, R = Math.min(W, H) * 0.34;
+    const col = css('--c'), glow = css('--glow');
+    const s = st.state;
+    smoothMic += (st.mic - smoothMic) * 0.25;
+    const energy = s === 'hearing' ? 0.55 + smoothMic * 0.45 : s === 'speaking' ? 0.9 : s === 'thinking' ? 0.8 : 0.3;
+    const pulse = s === 'hearing' ? 1 + smoothMic * 0.18 : s === 'speaking' ? 1 + 0.04 * Math.sin(t * 9) : 1 + 0.015 * Math.sin(t * 1.2);
+    ctx.lineCap = 'round'; ctx.strokeStyle = col; ctx.shadowColor = glow; ctx.shadowBlur = 8 + 18 * energy;
+
+    ctx.globalAlpha = 0.25 + 0.5 * energy; ctx.lineWidth = 1.5;
+    const spin = s === 'waiting' ? 0.06 : 0.2;
+    for (let i = 0; i < 72; i++) {
+      const a = i / 72 * Math.PI * 2 + t * spin, r1 = R * 1.18 * pulse, r2 = r1 + (i % 6 ? 5 : 11);
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); ctx.stroke();
+    }
+    for (let k = 0; k < 3; k++) {
+      const r = R * (0.62 + k * 0.2) * pulse;
+      ctx.globalAlpha = (0.25 + 0.65 * energy) * (1 - k * 0.15); ctx.lineWidth = 2 - k * 0.4;
+      ctx.beginPath();
+      if (s === 'thinking') {  // spinning arcs
+        const dir = k % 2 ? -1 : 1, a0 = t * (1.6 + k * 0.7) * dir;
+        for (let j = 0; j < 3; j++) { const a = a0 + j * Math.PI * 2 / 3; ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.arc(cx, cy, r, a, a + 0.9); }
+      } else if (s === 'speaking') {  // ripple
+        for (let a = 0; a <= Math.PI * 2 + 0.05; a += 0.04) {
+          const rr = r + Math.sin(a * (5 + k * 2) + t * (6 + k)) * (4 + 5 * Math.sin(t * 3.1 + k) ** 2);
+          const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr; a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+      } else if (s === 'hearing') {
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      } else {  // dim, slowly turning dashes
+        ctx.setLineDash([r * 0.5, r * 0.18]); ctx.lineDashOffset = -t * (6 + k * 4) * (k % 2 ? -1 : 1); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    const cr = R * 0.22 * pulse * (s === 'hearing' ? 1 + smoothMic * 0.6 : 1);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 2.2);
+    g.addColorStop(0, col); g.addColorStop(0.35, glow); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.35 + 0.65 * energy; ctx.shadowBlur = 30; ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, cr * 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    requestAnimationFrame(draw);
+  }
+
+  setInterval(() => {
+    $('clock').textContent = new Date().toLocaleTimeString([], {hour12:false});
+    $('meter').style.width = Math.round(Math.min(1, st.mic) * 100) + '%';
+    refresh();
+  }, 100);
+  requestAnimationFrame(draw);
+  connect();
+})();
+</script>
+</body>
+</html>

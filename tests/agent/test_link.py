@@ -308,3 +308,15 @@ def test_pc_assumes_the_voice_until_told_and_lenovo_stays_quiet():
     lenovo = Link("ws://127.0.0.1:9", "lenovo", "lenovo", "k" * 20, lambda t: None)
     assert pc.voice_active is True
     assert lenovo.voice_active is False
+
+
+async def test_http_status_of_a_failed_attempt_is_logged(core, ft, caplog):
+    import logging
+    core.down = True  # answers 503 instead of upgrading
+    link = make(core, ft, [])
+    with caplog.at_level(logging.WARNING):
+        async with running(link):
+            await until(lambda: any("HTTP 503" in r.getMessage() for r in caplog.records))
+    assert any("link attempt failed: InvalidStatus (HTTP 503)" in r.getMessage()
+               for r in caplog.records)
+    assert link.last_error == "InvalidStatus (HTTP 503)"

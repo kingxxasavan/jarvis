@@ -13,13 +13,16 @@ import argparse
 import asyncio
 import logging
 import statistics
+import subprocess
 import sys
 import time
 import traceback
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
 from jarvis_agent.config import AgentConfig, load_agent_config, load_agent_key
+from jarvis_agent.hud import HudLogHandler, StatusHub, serve_hud
 from jarvis_agent.link import Link
 from jarvis_agent.tunnel import Tunnel
 from jarvis_shared.config import ConfigError
@@ -122,8 +125,25 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--latency", type=int, metavar="N", help="measure N requests, then exit")
     p.add_argument("--fetch-models", action="store_true", help="download the wake word models")
     p.add_argument("--check", action="store_true", help="load the voice models, say a line, exit")
+    p.add_argument("--hud-open", action="store_true", help="open the status page in an app window")
     p.add_argument("--log-file", type=Path, help="write all output here instead of the console")
     return p
+
+
+def open_hud(port: int) -> None:
+    """Open the status page as an app window (Edge), else in the default browser."""
+    url = f"http://127.0.0.1:{port}"
+    try:
+        subprocess.Popen(["cmd", "/c", "start", "", "msedge", f"--app={url}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        webbrowser.open(url)
+
+
+async def _poll_link(link: Link, hub: StatusHub) -> None:
+    while True:
+        hub.set_server(link.connected, link.last_error)
+        await asyncio.sleep(0.5)
 
 
 def _open_log(path: Path):
@@ -166,9 +186,18 @@ async def _amain(args: argparse.Namespace) -> None:
     key = load_agent_key(args.secrets)
     role = args.role or cfg.link.role
     voice_loop = None
+    hub = StatusHub()
+    hud_handler = HudLogHandler(hub)
+    logging.getLogger().addHandler(hud_handler)
+    hud_server = None
+    if cfg.hud.enabled:
+        hud_server = await serve_hud(hub, port=cfg.hud.port)
+        if hud_server is not None and args.hud_open:
+            open_hud(cfg.hud.port)
 
     def on_notice(text: str) -> None:
         print(f"[notice] {text}", flush=True)
+        hub.add_event("notice", text)
         if voice_loop is not None:
             voice_loop.notice(text)
 
@@ -176,6 +205,7 @@ async def _amain(args: argparse.Namespace) -> None:
     tunnel_task = asyncio.create_task(tunnel.run()) if tunnel else None
     link = Link(cfg.link.url, cfg.link.device_id, role, key.get_secret_value(), on_notice)
     link_task = asyncio.create_task(link.run())
+    poll_task = asyncio.create_task(_poll_link(link, hub))
     mic = None
     try:
         if args.no_voice or not cfg.voice.enabled:
@@ -185,13 +215,15 @@ async def _amain(args: argparse.Namespace) -> None:
         from jarvis_agent.voice_loop import wire
 
         print("Loading the voice models...", flush=True)
+        hub.set_state("loading")
         listener, voice, player = await asyncio.to_thread(build_voice, cfg)
-        voice_loop = wire(link, listener, voice, player, device_id=cfg.link.device_id)
+        voice_loop = wire(link, listener, voice, player, device_id=cfg.link.device_id, hub=hub)
         frames: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
         mic = Mic(lambda f: loop.call_soon_threadsafe(frames.put_nowait, (f, time.monotonic())))
         mic.start()
         print('Listening. Say "Hey Jarvis".', flush=True)
+        hub.set_state("waiting")
         if args.latency:
             run = asyncio.create_task(voice_loop.run(frames))
             try:
@@ -202,6 +234,9 @@ async def _amain(args: argparse.Namespace) -> None:
         else:
             await voice_loop.run(frames)
     finally:
+        hub.set_state("stopped")
+        poll_task.cancel()
+        await asyncio.gather(poll_task, return_exceptions=True)
         if mic is not None:
             mic.close()
         await link.stop()
@@ -210,6 +245,10 @@ async def _amain(args: argparse.Namespace) -> None:
             await tunnel.stop()
             tunnel_task.cancel()  # it may be in a restart wait
             await asyncio.gather(tunnel_task, return_exceptions=True)
+        logging.getLogger().removeHandler(hud_handler)
+        if hud_server is not None:
+            hud_server.close()
+            await hud_server.wait_closed()
 
 
 def main(argv: list[str] | None = None) -> int:

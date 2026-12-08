@@ -7,7 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed, WebSocketException
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
 from jarvis_shared.protocol import (
     DeviceHello,
@@ -63,6 +63,7 @@ class Link:
         # The PC has the voice unless the core says otherwise; the Lenovo waits to be told.
         self.voice_active = role == "pc"
         self.connected = False
+        self.last_error: str | None = None  # why the last attempt failed (no secrets)
         self._ws = None
         self._stop = asyncio.Event()
         self._down_since: float | None = None
@@ -104,7 +105,12 @@ class Link:
                     self._refused_notified = True
                     self._on_notice(MSG_REFUSED)
             except (OSError, WebSocketException, TimeoutError, ProtocolError) as exc:
-                log.warning("link attempt failed: %s", type(exc).__name__)
+                detail = type(exc).__name__
+                resp = getattr(exc, "response", None)
+                if isinstance(exc, InvalidStatus) and resp is not None:
+                    detail += f" (HTTP {resp.status_code})"
+                self.last_error = detail
+                log.warning("link attempt failed: %s", detail)
             finally:
                 self.connected = False
                 self._ws = None

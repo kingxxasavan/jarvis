@@ -31,7 +31,7 @@ REPLY_STALE_S = 15  # a reply whose last chunk never came stops counting as spea
 class VoiceLoop:
     def __init__(
         self, link: Any, listener: Any, voice: Any, player: Any, *,
-        device_id: str, clock: Callable[[], float] = time.monotonic,
+        device_id: str, clock: Callable[[], float] = time.monotonic, hub: Any = None,
     ) -> None:
         self._link = link
         self._listener = listener
@@ -39,6 +39,8 @@ class VoiceLoop:
         self._player = player
         self._device_id = device_id
         self._clock = clock
+        self._hub = hub  # optional StatusHub for the GUI
+        self._thinking_since = float("-inf")
         self._latest_utt: str | None = None
         self._ended_at: dict[str, float] = {}  # utterance id -> end of speech (listener clock)
         self._reply_id: str | None = None
@@ -49,6 +51,41 @@ class VoiceLoop:
         self._reply_seen_at = float("-inf")
         self._tasks: set[asyncio.Task] = set()
         self.latencies_ms: list[float] = []
+
+    # ---- the GUI -------------------------------------------------------------
+
+    def _hud_state(self, state: str) -> None:
+        if self._hub is not None:
+            self._hub.set_state(state)
+
+    def _hud_event(self, kind: str, text: str) -> None:
+        if self._hub is not None and text.strip():
+            self._hub.add_event(kind, text)
+
+    def observe_frame(self, frame: np.ndarray) -> None:
+        """Mic level for the GUI meter (speech is about 0.02-0.2 RMS, so it is scaled up)."""
+        if self._hub is not None and frame.size:
+            rms = float(np.sqrt(np.mean(np.square(frame, dtype=np.float32))))
+            self._hub.set_mic_level(rms * 5)
+
+    def sync_state(self) -> None:
+        """Bring the GUI state in line with what is really happening (called on every frame)."""
+        hub = self._hub
+        if hub is None:
+            return
+        state = hub.state
+        if state in ("starting", "loading", "stopped"):
+            return
+        if getattr(self._listener, "capturing", False) is True:
+            hub.set_state("hearing")
+        elif state == "hearing":
+            hub.set_state("waiting")  # woke up but he said nothing
+        elif state == "speaking" and not self.speaking:
+            hub.set_state("waiting")
+        elif state == "thinking" and self._clock() - self._thinking_since > REPLY_STALE_S * 2:
+            hub.set_state("waiting")  # no reply ever came
+        elif state == "waiting" and self.speaking:
+            hub.set_state("speaking")
 
     # ---- speaking ----------------------------------------------------------
 
@@ -109,7 +146,9 @@ class VoiceLoop:
         if not c.text.strip():
             return
         wanted = lambda: c.utterance_id == self._latest_utt and c.reply_id not in self._cancelled  # noqa: E731
+        self._hud_event("reply", c.text)
         if await self._speak(c.text, wanted):
+            self._hud_state("speaking")
             ended = self._ended_at.pop(c.utterance_id, None)
             if ended is not None:
                 self.latencies_ms.append((self._clock() - ended) * 1000)
@@ -132,6 +171,7 @@ class VoiceLoop:
                     await self._link.send(Interrupt(device_id=self._device_id, reply_id=rid))
             elif isinstance(ev, WakeHeard):
                 log.info("wake word heard")
+                self._hud_state("hearing")
             elif isinstance(ev, UtteranceReady):
                 await self._send_utterance(ev)
 
@@ -145,7 +185,11 @@ class VoiceLoop:
         if await self._link.send(msg):
             self._ended_at = {utt_id: ev.ended_at}
             log.info("heard: %d words", len(ev.text.split()))
+            self._hud_event("heard", ev.text)
+            self._thinking_since = self._clock()
+            self._hud_state("thinking")
         else:
+            self._hud_event("heard", ev.text)
             await self.say(OFFLINE_LINE)
 
     # ---- running -------------------------------------------------------------
@@ -167,16 +211,19 @@ class VoiceLoop:
                 if not self._link.voice_active:
                     continue
                 try:
+                    self.observe_frame(frame)
                     events = await asyncio.to_thread(self._listener.on_frame, frame, now)
                     await self.handle_events(events)
+                    self.sync_state()
                 except Exception:
                     log.exception("listening hit an error; still listening")
 
         await asyncio.gather(from_core(), from_mic())
 
 
-def wire(link: Any, listener: Any, voice: Any, player: Any, *, device_id: str) -> VoiceLoop:
+def wire(link: Any, listener: Any, voice: Any, player: Any, *, device_id: str,
+         hub: Any = None) -> VoiceLoop:
     """Build the loop and make the listener treat the whole reply as Jarvis talking."""
-    loop = VoiceLoop(link, listener, voice, player, device_id=device_id)
+    loop = VoiceLoop(link, listener, voice, player, device_id=device_id, hub=hub)
     listener.playing = lambda: loop.speaking
     return loop

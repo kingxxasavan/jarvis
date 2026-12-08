@@ -31,11 +31,18 @@ class VoiceSettings(BaseModel):
     stt_device: Literal["auto", "cpu"] = "auto"  # "auto" tries the GPU first
 
 
+class HudSettings(BaseModel):
+    """The local status page (http://127.0.0.1:<port>)."""
+    enabled: bool = True
+    port: int = 8766
+
+
 class AgentConfig(BaseModel):
     link: LinkSettings
     tunnel: TunnelSettings | None = None
     listen: ListenSettings = Field(default_factory=ListenSettings)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
+    hud: HudSettings = Field(default_factory=HudSettings)
 
 
 def load_agent_config(path: Path) -> AgentConfig:
