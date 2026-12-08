@@ -229,3 +229,21 @@ Final: minor (deferred): core/__main__.py comment still says "only Caddy on this
 Final: minor (deferred): if the agent is killed outright (Task Manager, crash) its ssh child keeps port 18765 until it dies; the link still works through it and the new tunnel retries every 30 s. The PC installer ends it.
 Final: minor (deferred): AllowGroups set and jarvistunnel in AllowUsers: no warning, though AllowGroups still refuses it.
 Final: minor (deferred): the PC installer's address question takes IPv4 or a hostname, not an IPv6 address.
+
+## Website removed, 2026-12-08 (plan docs/superpowers/plans/2026-12-08-remove-website.md)
+
+Savan: "take it all out i can acess my ssh server through shelelngng either way".
+
+# SDD ledger — plan: /home/user/jarvis/docs/superpowers/plans/2026-12-08-remove-website.md
+Spec: docs/superpowers/specs/2026-12-08-remove-website-design.md (approved by Savan: "take it all out").
+Executor: inline (executing-plans).
+Pre-flight: T1 produces secrets_file.update_secrets_file and setup_cli with --secrets --settings only -> T2 install.sh must drop --setup-token: consistent with the plan.
+Ruling: no separate plan review — he said "take it all out" and is at the server — cost: a plan detail he would change shows up in the final message.
+Task 1: Ruling: proxy_headers=False is set explicitly — uvicorn's default is True and trusts X-Forwarded-For from 127.0.0.1, which is exactly where the SSH tunnel comes from — cost: none.
+Task 1: Ruling: the no-proxy check went into the existing test_uvicorn_gets_ws_limits (it pinned the Caddy setting) instead of a second test starting the same entry point — cost: none.
+Task 1: note: uv sync --package jarvis-core --no-dev --frozen into a fresh venv: imports fine, none of pyotp, segno, jinja2, argon2, multipart left; lock dropped 7 packages.
+Task 1: complete (commits 3bdad67..b2bce51, tests: uv run pytest -m 'not hardware' -q → 323 passed, 2 deselected in 10.27s)
+Task 2: note: end to end install from a fresh clone with the pack unzipped into memory/ (like Savan did), an old secrets.toml holding web_password_hash and totp_seed, and a leftover data/setup-token: pack copied, 174 facts, old secrets load, setup-token deleted, "Both AI keys are already set.", /setup /login /status 404, core 83 MB.
+Task 2: complete (commits b2bce51..52d46be, tests: uv run pytest -m 'not hardware' -q → 323 passed, 2 deselected in 10.16s)
+Final review: self-review (no subagent: this session spawns agents only when Savan asks). Review Focus: 1 old secrets.toml with website keys (test + end to end run), 2 settings.toml with web = false (test), 3 remote X-Forwarded-For: 127.0.0.1 (test; proxy headers off in uvicorn), 4 leftover setup-token (test + end to end run), 5 uv sync --frozen (fresh venv + end to end run). Leftover search: no website code left (the "password" hits are the redaction of things he says). No Critical or Important findings.
+Final: minor (deferred): the installer prints uv's whole package list (about 30 lines) on a fresh install; uv sync -q would hide it.
