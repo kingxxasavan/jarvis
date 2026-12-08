@@ -5,7 +5,7 @@ import argparse
 import secrets as pysecrets
 from pathlib import Path
 
-from jarvis_core.auth import update_secrets_file
+from jarvis_core.secrets_file import update_secrets_file
 
 ROLES = ("pc", "lenovo")
 

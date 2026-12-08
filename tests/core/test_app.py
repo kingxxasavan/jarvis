@@ -55,11 +55,10 @@ def board():
 def client(brain, board, tmp_path):
     from pydantic import SecretStr
 
-    secrets = Secrets(
-        device_keys={k: SecretStr(v) for k, v in KEYS.items()}, web_password_hash="set")
+    secrets = Secrets(device_keys={k: SecretStr(v) for k, v in KEYS.items()})
     app = create_app(
         Settings(), secrets, brain=brain, store=object(), gateway=FakeGateway(),
-        notices=board, hello_timeout_s=0.3, setup_token_path=tmp_path / "setup-token",
+        notices=board, hello_timeout_s=0.3,
     )
     with TestClient(app, client=("127.0.0.1", 1)) as c:  # loopback: /health shows everything
         yield c
@@ -204,8 +203,7 @@ def _start_with_pack(tmp_path, pack_dir):
     settings = Settings(memory=MemorySettings(
         db_path=str(tmp_path / "m.sqlite"), pack_dir=str(pack_dir)))
     board = NoticeBoard()
-    with TestClient(create_app(
-        settings, Secrets(), notices=board, setup_token_path=tmp_path / "setup-token")) as c:
+    with TestClient(create_app(settings, Secrets(), notices=board)) as c:
         assert c.get("/health").status_code == 200
     return board
 
@@ -250,8 +248,8 @@ def test_uvicorn_gets_ws_limits(monkeypatch, tmp_path):
     entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
     assert calls[0]["ws_max_size"] == 64 * 1024
     assert calls[0]["ws_ping_interval"] == 5 and calls[0]["ws_ping_timeout"] == 5
-    assert calls[0]["proxy_headers"] is True
-    assert calls[0]["forwarded_allow_ips"] == "127.0.0.1,::1"
+    # No Caddy any more: the peer address is the real one, never an X-Forwarded-For header.
+    assert calls[0]["proxy_headers"] is False and "forwarded_allow_ips" not in calls[0]
 
 
 def test_replace_cancels_inflight_reply_and_acks_first(client, brain):
@@ -413,9 +411,9 @@ def test_owner_change_cancel_targets_only_the_device_that_lost_the_voice():
 def test_short_device_keys_are_never_accepted(tmp_path, stored, sent):
     from pydantic import SecretStr
 
-    secrets = Secrets(device_keys={"pc1": SecretStr(stored)}, web_password_hash="set")
+    secrets = Secrets(device_keys={"pc1": SecretStr(stored)})
     app = create_app(Settings(), secrets, brain=FakeBrain(), store=object(), gateway=FakeGateway(),
-                     notices=NoticeBoard(), hello_timeout_s=0.3, setup_token_path=tmp_path / "t")
+                     notices=NoticeBoard(), hello_timeout_s=0.3)
     with TestClient(app) as c, c.websocket_connect("/ws/device") as ws:
         ws.send_text(p.dump(p.DeviceHello(device_id="pc1", role="pc", key=sent)))
         with pytest.raises(WebSocketDisconnect) as e:
@@ -431,50 +429,49 @@ def test_short_supplied_key_is_rejected_even_if_stored_is_long(client):
     assert e.value.code == 4401
 
 
-def test_restart_hook_stops_the_uvicorn_server(monkeypatch, tmp_path):
-    import uvicorn
-
-    from jarvis_core import __main__ as entry
-
-    server = types.SimpleNamespace(run=lambda: None, should_exit=False)
-    seen = {}
-    monkeypatch.setattr(uvicorn, "Config", lambda app, **kw: object())
-    monkeypatch.setattr(uvicorn, "Server", lambda config: server)
-    monkeypatch.setattr(entry, "create_app", lambda *a, **kw: seen.update(kw) or object())
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "settings.toml").write_text("[server]\nport = 9\n")
-    entry.main(["--settings", "settings.toml", "--secrets", "none.toml"])
-    assert server.should_exit is False
-    seen["restart"]()
-    assert server.should_exit is True
-
-
-def test_web_off_has_no_pages_no_token_no_nag(brain, board, tmp_path):
-    # Devices come in over SSH: no website, no setup token, nothing spoken about setup.
+def test_no_web_pages(brain, board, tmp_path):
+    from jarvis_shared.config import MemorySettings
     from pydantic import SecretStr
-    from jarvis_shared.config import ServerSettings
 
-    from jarvis_core.web import NOT_SET_UP
-
+    settings = Settings(memory=MemorySettings(db_path=str(tmp_path / "m.sqlite"), pack_dir=str(tmp_path)))
     secrets = Secrets(device_keys={k: SecretStr(v) for k, v in KEYS.items()})
-    token = tmp_path / "setup-token"
-    app = create_app(
-        Settings(server=ServerSettings(web=False)), secrets, brain=brain, store=object(),
-        gateway=FakeGateway(), notices=board, hello_timeout_s=0.3, setup_token_path=token)
+    app = create_app(settings, secrets, brain=brain, store=object(), gateway=FakeGateway(),
+                     notices=board, hello_timeout_s=0.3)
     with TestClient(app, client=("127.0.0.1", 1)) as c:
-        for page in ("/setup", "/login", "/status"):
+        for page in ("/setup", "/login", "/status", "/logout", "/docs", "/redoc", "/openapi.json"):
             assert c.get(page).status_code == 404, page
-        assert c.get("/health").status_code == 200
         with c.websocket_connect("/ws/device") as ws:
             assert isinstance(hello(ws, "pc1", "pc"), p.HelloAck)
-    assert not token.exists()
-    assert NOT_SET_UP not in [n.text for n in board.recent()]
+    assert not list(tmp_path.rglob("setup-token"))
+    assert not [n for n in board.recent() if "set up" in n.text.lower()]
 
 
-def test_repo_settings_turn_the_website_off():
+def test_health_full_only_for_the_server_itself(client):
+    assert "facts" in client.get("/health").json()  # the fixture's client is 127.0.0.1
+    app = client.app
+    with TestClient(app, client=("8.8.8.8", 1)) as remote:
+        assert remote.get("/health").json() == {"ok": True}
+        faked = remote.get("/health", headers={"X-Forwarded-For": "127.0.0.1"})
+        assert faked.json() == {"ok": True}
+    with TestClient(app, client=("::1", 1)) as local6:
+        assert "facts" in local6.get("/health").json()
+
+
+def test_old_files_with_website_keys_still_load(tmp_path):
+    # His server's files from before may still name the website: they must load, or Jarvis won't start.
+    import tomllib
     from pathlib import Path
 
-    from jarvis_shared.config import load_settings
+    from jarvis_shared.config import load_secrets, load_settings
 
-    settings = load_settings(Path(__file__).resolve().parents[2] / "settings.toml")
-    assert settings.server.web is False
+    (tmp_path / "settings.toml").write_text("[server]\nhost = \"127.0.0.1\"\nweb = false\n")
+    (tmp_path / "secrets.toml").write_text(
+        'ollama_api_key = "o"\nweb_password_hash = "$argon2id$x"\ntotp_seed = "ABC"\n'
+        '[device_keys]\npc = "pc-secret-0123456789"\n')
+    settings = load_settings(tmp_path / "settings.toml")
+    secrets = load_secrets(tmp_path / "secrets.toml")
+    assert not hasattr(settings.server, "web")
+    assert not hasattr(secrets, "web_password_hash") and not hasattr(secrets, "totp_seed")
+    assert secrets.device_keys["pc"].get_secret_value() == "pc-secret-0123456789"
+    repo = tomllib.loads((Path(__file__).resolve().parents[2] / "settings.toml").read_text())
+    assert "web" not in repo["server"]

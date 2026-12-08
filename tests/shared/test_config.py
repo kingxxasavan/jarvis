@@ -47,7 +47,6 @@ def test_secrets_load_values(tmp_path):
     s = load_secrets(write_example(tmp_path, ollama="ok-123456"))
     assert s.ollama_api_key.get_secret_value() == "ok-123456"
     assert s.device_keys["pc"].get_secret_value() == "dev-placeholder"
-    assert s.totp_seed is None
 
 
 def test_secret_values_never_in_repr(tmp_path):

@@ -23,22 +23,16 @@ def main(argv: list[str] | None = None) -> None:
         if args.secrets.exists():
             secrets = load_secrets(args.secrets)
         else:
-            secrets = Secrets()  # create_app posts the "not set up" notice
+            secrets = Secrets()  # not set up yet: server/install.sh writes it
     except ConfigError as exc:
         print(exc.spoken)
         sys.exit(1)
-    server: uvicorn.Server | None = None
-
-    def restart() -> None:  # the service manager starts the process again
-        if server is not None:
-            server.should_exit = True
-
-    app = create_app(settings, secrets, notices=notices, secrets_path=args.secrets, restart=restart)
+    app = create_app(settings, secrets, notices=notices)
     server = uvicorn.Server(uvicorn.Config(
         app, host=settings.server.host, port=settings.server.port,
         ws_max_size=64 * 1024,  # protocol frames are tiny; caps pre-auth memory use
         ws_ping_interval=5, ws_ping_timeout=5,  # a vanished PC frees the voice within ~10 s
-        proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1",  # only Caddy on this host; ignores FORWARDED_ALLOW_IPS
+        proxy_headers=False,  # no proxy in front: the peer address is the real one
     ))
     server.run()
 

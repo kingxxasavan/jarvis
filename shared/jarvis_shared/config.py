@@ -22,7 +22,6 @@ class LlmSettings(BaseModel):
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8765
-    web: bool = True  # login, setup and status pages; off when devices come in over SSH
 
 
 class ListenSettings(BaseModel):
@@ -51,8 +50,6 @@ class Secrets(BaseModel):
     ollama_api_key: SecretStr | None = None
     nvidia_api_key: SecretStr | None = None
     device_keys: dict[str, SecretStr] = Field(default_factory=dict)
-    web_password_hash: str | None = None
-    totp_seed: SecretStr | None = None
 
 
 def read_toml(path: Path, what: str) -> dict:

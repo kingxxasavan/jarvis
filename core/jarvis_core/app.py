@@ -5,8 +5,6 @@ import asyncio
 import contextlib
 import hmac
 import logging
-import time
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,7 +14,6 @@ from jarvis_shared.config import Secrets, Settings
 from jarvis_shared.redact import redact
 from starlette.websockets import WebSocketDisconnect
 
-from jarvis_core.auth import LOOPBACK, SessionStore, client_ip
 from jarvis_core.brain import Brain
 from jarvis_core.devices import DeviceHub
 from jarvis_core.llm import Gateway
@@ -25,13 +22,13 @@ from jarvis_core.memory.retrieve import warm_embeddings
 from jarvis_core.memory.store import MemoryStore
 from jarvis_core.notices import NoticeBoard
 from jarvis_core.tools import ToolRegistry, register_core_tools
-from jarvis_core.web import COOKIE, NOT_SET_UP, ensure_setup_token, make_router
 
 log = logging.getLogger(__name__)
 PERSONA = Path(__file__).parent / "persona.md"
 MIN_DEVICE_KEY = 16  # also rejects empty keys and the secrets.example.toml placeholder
 CLOSE_BAD_HELLO, CLOSE_BAD_KEY, CLOSE_REPLACED = 4400, 4401, 4409
 NO_PACK = "I don't have your memory pack yet, sir."
+LOOPBACK = {"127.0.0.1", "::1"}  # the server itself, and the SSH tunnel from the PC and Lenovo
 
 
 def create_app(
@@ -43,10 +40,6 @@ def create_app(
     gateway=None,
     notices: NoticeBoard | None = None,
     hello_timeout_s: float = 10.0,
-    secrets_path: Path = Path("secrets.toml"),
-    setup_token_path: Path | None = None,
-    restart: Callable[[], None] | None = None,
-    clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     notices = notices or NoticeBoard()
     built_gateway, built_store = gateway is None, store is None
@@ -59,8 +52,6 @@ def create_app(
         register_core_tools(registry, store, gateway)
         brain = Brain(gateway, store, registry, persona_path=PERSONA)
     hub = DeviceHub(brain)
-    if setup_token_path is None:
-        setup_token_path = Path(settings.memory.db_path).parent / "setup-token"
     notice_queue = notices.subscribe()
 
     async def pump_notices() -> None:
@@ -68,12 +59,6 @@ def create_app(
             await hub.deliver_notice(await notice_queue.get())
 
     async def startup_work() -> asyncio.Task | None:
-        if settings.server.web and not secrets.web_password_hash:
-            try:
-                ensure_setup_token(setup_token_path)
-                notices.post(NOT_SET_UP, "warn", speak=True)
-            except OSError as exc:
-                notices.post(f"Setup token could not be created: {redact(str(exc))}", "error", speak=True)
         if built_store and not (Path(settings.memory.pack_dir) / "pack.json").exists():
             notices.post(NO_PACK, "warn")  # not in git; the installer copies it over
         elif built_store:
@@ -113,7 +98,6 @@ def create_app(
             if built_gateway:
                 await gateway.aclose()
 
-    sessions = SessionStore(clock)
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.notices = hub, notices
 
@@ -129,26 +113,9 @@ def create_app(
 
     @app.get("/health")
     async def health(request: Request) -> dict:
-        if client_ip(request) in LOOPBACK or sessions.valid(request.cookies.get(COOKIE)):
+        if request.client and request.client.host in LOOPBACK:
             return health_data()
         return {"ok": True}
-
-    @app.middleware("http")
-    async def security_headers(request: Request, call_next):
-        response = await call_next(request)
-        path = request.url.path
-        if path in ("/status", "/login") or path.startswith("/setup"):
-            response.headers["Cache-Control"] = "no-store"
-        if response.headers.get("content-type", "").startswith("text/html"):
-            response.headers["X-Frame-Options"] = "DENY"
-            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
-        return response
-
-    if settings.server.web:
-        app.include_router(make_router(
-            secrets=secrets, secrets_path=secrets_path, setup_token_path=setup_token_path,
-            restart=restart, clock=clock, notices=notices, sessions=sessions, health=health_data,
-        ))
 
     @app.websocket("/ws/device")
     async def device_ws(ws: WebSocket) -> None:

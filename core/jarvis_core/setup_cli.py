@@ -1,31 +1,23 @@
-"""python -m jarvis_core.setup_cli --secrets P --settings P --setup-token P
+"""python -m jarvis_core.setup_cli --secrets P --settings P
 
-First-run setup in the terminal; the server installer runs it. With the website off (settings.toml,
-the PC and Lenovo come in over SSH) it only asks the AI keys that are missing. With the website on it is
-the /setup page in text: password, two-step QR code (shown once, with its seed), AI keys, and the device
-keys for the PC and the Lenovo (shown once). Everything typed is hidden and goes only into secrets.toml.
+First-run setup in the terminal; the server installer runs it. It asks the Ollama and NVIDIA keys that
+are missing (hidden, each one checked) and writes them only into secrets.toml. The PC and Lenovo get
+their device keys from add-device.sh over SSH.
 """
 from __future__ import annotations
 
 import argparse
-import contextlib
 import getpass
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-import pyotp
-import segno
 from jarvis_shared.config import Secrets, Settings, load_secrets, load_settings
 
-from jarvis_core.auth import hash_password, update_secrets_file
-from jarvis_core.pair import new_device_key
-from jarvis_core.web import MIN_PASSWORD
+from jarvis_core.secrets_file import update_secrets_file
 
 PROVIDERS = (("ollama", "Ollama"), ("nvidia", "NVIDIA"))
-DEVICES = ("pc", "lenovo")
-DEVICE_NAMES = {"pc": "main PC", "lenovo": "Lenovo"}
 CHECK_TIMEOUT_S = 15
 
 
@@ -34,7 +26,6 @@ class Io:
     ask: Callable[[str], str]
     ask_secret: Callable[[str], str]
     say: Callable[[str], None]
-    show_qr: Callable[[str], None]
 
 
 def check_key(base_url: str, model: str, key: str, *,
@@ -65,43 +56,10 @@ def first_model(settings: Settings, provider: str) -> str | None:
     return None
 
 
-def run_setup(*, secrets_path: Path, settings: Settings, setup_token_path: Path, io: Io,
-              check: Callable[..., tuple[str, str]] = check_key,
-              devices: tuple[str, ...] = DEVICES) -> int:
-    secrets_path = Path(secrets_path)
-    current = load_secrets(secrets_path) if secrets_path.exists() else Secrets()
-    if not settings.server.web:
-        return _ai_keys_only(secrets_path, settings, io, check, current)
-    if current.web_password_hash:
-        io.say("Already set up (password and two-step code). Going on to the device keys.")
-    else:
-        password = _ask_password(io)
-        seed = _ask_code(io)
-        keys = {}
-        for provider, label in PROVIDERS:
-            key = _ask_key(io, settings, provider, label, check)
-            if key:
-                keys[f"{provider}_api_key"] = key
-        # One write after the last question: stopping half way leaves nothing behind.
-        update_secrets_file(secrets_path, {
-            "web_password_hash": hash_password(password), "totp_seed": seed, **keys})
-        with contextlib.suppress(FileNotFoundError):
-            Path(setup_token_path).unlink()
-        io.say("Saved. The setup page is closed now; log in at /login with the password and a code.")
-    missing = [d for d in devices if d not in current.device_keys]
-    for device in missing:
-        key = new_device_key(secrets_path, device)
-        io.say(f"\nDevice key for the {DEVICE_NAMES.get(device, device)} ({device}). It's shown once:"
-               " paste it into the installer on that machine.")
-        io.say(key)
-    if not missing:
-        io.say("The device keys already exist. Make a new one with: sudo bash server/pair.sh <id> <role>")
-    return 0
-
-
-def _ai_keys_only(secrets_path: Path, settings: Settings, io: Io,
-                  check: Callable[..., tuple[str, str]], current: Secrets) -> int:
-    """No website: the devices come in over SSH, so only the AI keys are needed here."""
+def run_setup(*, secrets_path: Path, settings: Settings, io: Io,
+              check: Callable[..., tuple[str, str]] = check_key) -> int:
+    """Ask the missing AI keys and write them once at the end (Ctrl+C writes nothing)."""
+    current = load_secrets(secrets_path) if Path(secrets_path).exists() else Secrets()
     missing = [(p, label) for p, label in PROVIDERS if getattr(current, f"{p}_api_key") is None]
     if not missing:
         io.say("Both AI keys are already set.")
@@ -115,32 +73,6 @@ def _ai_keys_only(secrets_path: Path, settings: Settings, io: Io,
         update_secrets_file(secrets_path, keys)
         io.say("Saved.")
     return 0
-
-
-def _ask_password(io: Io) -> str:
-    while True:
-        first = io.ask_secret(
-            f"Pick a password for the Jarvis website (at least {MIN_PASSWORD} characters): ")
-        if len(first) < MIN_PASSWORD:
-            io.say(f"That's shorter than {MIN_PASSWORD} characters. Try again.")
-            continue
-        if io.ask_secret("Type it again: ") != first:
-            io.say("They don't match. Try again.")
-            continue
-        return first
-
-
-def _ask_code(io: Io) -> str:
-    seed = pyotp.random_base32()
-    totp = pyotp.TOTP(seed)
-    io.say("\nScan this with your authenticator app (Google Authenticator, Authy, Microsoft...):")
-    io.show_qr(totp.provisioning_uri(name="owner", issuer_name="Jarvis"))
-    io.say(f"Can't scan it? Add it by hand with this key: {seed}")
-    while True:
-        code = io.ask("Type the 6-digit code the app shows: ").strip().replace(" ", "")
-        if totp.verify(code, valid_window=1):
-            return seed
-        io.say("That code is not right. Wait for the next one and try again.")
 
 
 def _ask_key(io: Io, settings: Settings, provider: str, label: str,
@@ -161,26 +93,19 @@ def _ask_key(io: Io, settings: Settings, provider: str, label: str,
         if status == "refused":
             io.say(f"{label} refused that key ({why}). Paste it again, or leave it empty to skip.")
             continue
-        io.say(f"Couldn't check the {label} key ({why}). Keeping it; /status shows if it works.")
+        io.say(f"Couldn't check the {label} key ({why}). Keeping it; "
+               "curl -s localhost:8765/health shows if it works.")
         return key
-
-
-def _show_qr(uri: str) -> None:
-    # Half-height blocks: 23 lines instead of 45, so it fits an SSH window. Drawn for a dark
-    # terminal; on a light one the colours flip, which is why the seed is printed too.
-    segno.make(uri, error="m").terminal(compact=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="jarvis_core.setup_cli")
     ap.add_argument("--secrets", default="secrets.toml", type=Path)
     ap.add_argument("--settings", default="settings.toml", type=Path)
-    ap.add_argument("--setup-token", default="data/setup-token", type=Path)
     args = ap.parse_args(argv)
-    io = Io(ask=input, ask_secret=getpass.getpass, say=print, show_qr=_show_qr)
+    io = Io(ask=input, ask_secret=getpass.getpass, say=print)
     try:
-        return run_setup(secrets_path=args.secrets, settings=load_settings(args.settings),
-                         setup_token_path=args.setup_token, io=io)
+        return run_setup(secrets_path=args.secrets, settings=load_settings(args.settings), io=io)
     except (KeyboardInterrupt, EOFError):
         print("\nSetup stopped. Run the installer again to finish it.")
         return 1
