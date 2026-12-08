@@ -30,7 +30,7 @@ Savan's personal Jarvis: a voice-first assistant spread over three machines (Ubu
 ## Layout
 
 - `shared/jarvis_shared`: config, protocol, redaction, spoken-text helpers.
-- `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub; the web login is switched off: `[server] web = false`).
+- `core/jarvis_core`: VPS server (AI gateway, memory, brain, device hub). No website: it was removed on 8 Dec; devices come in over SSH.
 - `agent/jarvis_agent`: Windows agent: link to the VPS through its SSH tunnel (`tunnel.py`), `voice/` (Piper, player), `audio/` (mic, wake word, VAD, turn end, whisper, listener), `voice_loop.py`.
 - `server/`: `install.sh` (install + AI keys), `add-device.sh` (the PC installer runs it over SSH: tunnel key, memory pack, device key), `lib.sh` (their tested helpers), systemd unit.
 - `deploy/`: `install-pc.ps1` (PC and Lenovo). Setup steps are in `README.md`.

@@ -53,6 +53,7 @@ fi
 if [ "$SRC" != "$APP" ]; then
   sync_code "$SRC" "$APP"
 fi
+rm -f "$APP/data/setup-token"  # left by the old website setup, which is gone
 
 say "Memory pack (what Jarvis knows about you)"
 case "$(pack_state "$SRC" "$APP")" in
@@ -94,8 +95,7 @@ if [ -t 0 ]; then
   before=$(sha256sum "$APP/secrets.toml" 2>/dev/null || true)
   # Run as root so the hidden prompts always reach this terminal; the file goes back to jarvis.
   if ! PYTHONDONTWRITEBYTECODE=1 "$APP/.venv/bin/python" -m jarvis_core.setup_cli \
-      --secrets "$APP/secrets.toml" --settings "$APP/settings.toml" \
-      --setup-token "$APP/data/setup-token"; then
+      --secrets "$APP/secrets.toml" --settings "$APP/settings.toml"; then
     die "setup didn't finish. Run the same command again to pick it up."
   fi
   if [ -f "$APP/secrets.toml" ]; then

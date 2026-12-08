@@ -200,6 +200,8 @@ def test_install_has_no_website_steps():
     assert "Press Enter" not in script  # the memory pack never stops the install
     assert script.count("jarvis_core.setup_cli") == 1
     assert re.search(r"if \[ -t 0 \]; then\n(?:(?!\nfi\n).)*?jarvis_core\.setup_cli", script, re.S)
+    assert "--setup-token" not in script  # the website and its setup token are gone
+    assert 'rm -f "$APP/data/setup-token"' in script  # and a leftover one from an earlier run goes too
 
 
 def test_server_folder():

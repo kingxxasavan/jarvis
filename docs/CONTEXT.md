@@ -100,7 +100,7 @@ Only the Hail mary **Piper voice** (`jarvis-high.onnx`) and some anexis voice co
 
 | Machine | Role |
 |---|---|
-| Ubuntu VPS (about $3/month, 1 TB, about 2 GB RAM) | The core: brain, memory, logs, photos, people. The website login is off (7 Dec): the PC and Lenovo come in over SSH. No GPU, so no local models. |
+| Ubuntu VPS (about $3/month, 1 TB, about 2 GB RAM) | The core: brain, memory, logs, photos, people. No website (removed 8 Dec): the PC and Lenovo come in over SSH. No GPU, so no local models. |
 | Main Windows PC (i5-7600, 16 GB, RTX 3050 6 GB) | Where the voice lives (mic, Piper voice), PC control, the cinematic UI. Shouldn't have to stay on. |
 | Old Lenovo (Windows) | Room camera and security, sees him walk in; takes over the voice when the PC is off ("after the PC is on it can sleep the Lenovo voice"). |
 | School Chromebook | Working on the code at school through GitHub. |
@@ -180,6 +180,7 @@ The design doc sections are given in brackets. Phases are in the appendix.
 | 7 Dec | Stay in the session folder, keep the v2 GUI, build Phase 1 | Savan |
 | 7 Dec | Move everything to GitHub kingxxasavan/jarvis, replacing the old code | Savan |
 | 7 Dec | Simpler: devices connect over SSH, no public website, domain, HTTPS or 2-step; the memory pack step never waits | Savan |
+| 8 Dec | Website code removed for good (login, setup, status pages, 2-step); he reaches the server through SSH and Shellngn | Savan |
 | 6–7 Dec | Build rulings R1–R53 (technical) | Claude; see `docs/build-log.md` |
 
 ## 9. Open questions

@@ -20,7 +20,7 @@ GUI mockups: `ui/design/build-and-briefing-v1.html` and `-v2.html` (v2 is the ap
 | 7 | Learning from conversations | done, reviewed |
 | 8 | Brain, persona and core tools | done, reviewed |
 | 9 | Core server and device hub | done, reviewed |
-| 10 | Web login with 2-step code, setup and status page | done, reviewed |
+| 10 | Web login with 2-step code, setup and status page | done, reviewed; removed 8 Dec (not needed with SSH) |
 | 11 | Agent link (PC → VPS, reconnects, "lost the server" / "back online") | done, reviewed (fixed a reconnect hot loop) |
 | 12 | Voice out: Piper voice, sentence chunker, interruptible player | done |
 | 13 | Voice in: mic, "hey jarvis" wake word, Silero VAD, smart-turn, faster-whisper, listener, voice loop, latency script | done |
