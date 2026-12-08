@@ -18,3 +18,5 @@ memory/memory-pack/
 memory/savan-memory.md
 # The tunnel key the PC installer makes (agent.ssh_key and .pub)
 agent.ssh_key*
+# The VPS link settings, kept while Jarvis runs locally on the PC
+agent.vps.toml

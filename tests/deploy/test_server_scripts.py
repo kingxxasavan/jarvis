@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "server" / "lib.sh"
 PACK = "memory/memory-pack/pack.json"
+
+# These run the server scripts for real: they need Linux tools (rsync, useradd) and root.
+linux_only = pytest.mark.skipif(sys.platform == "win32", reason="server script: needs Linux and root")
 
 
 def lib(*cmd: str) -> subprocess.CompletedProcess:
@@ -32,6 +36,7 @@ def dirs(tmp_path):
     return src, app
 
 
+@linux_only
 def test_sync_keeps_server_only_files(dirs):
     src, app = dirs
     touch(app / "core/jarvis_core/app.py", "older code")
@@ -57,6 +62,7 @@ def test_pack_state(dirs):
     assert lib("pack_state", str(app), str(app)).stdout.strip() == "clone"
 
 
+@linux_only
 def test_copy_pack(dirs):
     src, app = dirs
     touch(src / PACK, "new pack")
@@ -85,6 +91,7 @@ def test_tunnel_line():
     assert out == 'restrict,port-forwarding,permitlisten="127.0.0.1:1",permitopen="127.0.0.1:8765" ' + KEY + " jarvis-pc"
 
 
+@linux_only
 def test_put_key_replaces_only_that_role(tmp_path):
     keys = tmp_path / "authorized_keys"
     keys.write_text("ssh-ed25519 OTHER someone@laptop\n")
@@ -162,6 +169,7 @@ def add_device_setup(tmp_path, sshd_says: str):
     return app, home, log, env
 
 
+@linux_only
 def test_add_device_flow(tmp_path):
     app, home, log, env = add_device_setup(tmp_path, "allowtcpforwarding no")
     stdin = KEY + " savan@PC\r\n" + pack_b64(tmp_path, {"memory-pack/pack.json": "{}"})
@@ -183,6 +191,7 @@ def test_add_device_flow(tmp_path):
                           capture_output=True, text=True, env=env).returncode != 0
 
 
+@linux_only
 def test_add_device_warns_when_sshd_only_lets_some_users_in(tmp_path):
     # AllowUsers/AllowGroups without jarvistunnel: the tunnel would only ever get "Permission denied".
     for says, warned in (("allowusers root", True), ("allowgroups sudo", True),

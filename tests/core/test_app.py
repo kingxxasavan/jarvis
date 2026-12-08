@@ -252,6 +252,31 @@ def test_uvicorn_gets_ws_limits(monkeypatch, tmp_path):
     assert calls[0]["proxy_headers"] is False and "forwarded_allow_ips" not in calls[0]
 
 
+def test_log_file_gets_the_server_output(monkeypatch, tmp_path):
+    """On the PC the core runs hidden at logon (pythonw): its log file is the only trace."""
+    import sys
+
+    import uvicorn
+
+    from jarvis_core import __main__ as entry
+
+    def run():
+        print("server says hi")
+        print("server warns", file=sys.stderr)
+
+    monkeypatch.setattr(uvicorn, "Config", lambda app, **kw: object())
+    monkeypatch.setattr(uvicorn, "Server", lambda config: types.SimpleNamespace(
+        run=run, should_exit=False))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "settings.toml").write_text("[server]\nport = 9\n")
+    saved = sys.stdout, sys.stderr
+    entry.main(["--settings", "settings.toml", "--secrets", "none.toml",
+                "--log-file", str(tmp_path / "logs" / "core.log")])
+    assert (sys.stdout, sys.stderr) == saved  # restored after the server stops
+    text = (tmp_path / "logs" / "core.log").read_text(encoding="utf-8")
+    assert "server says hi" in text and "server warns" in text
+
+
 def test_replace_cancels_inflight_reply_and_acks_first(client, brain):
     with client.websocket_connect("/ws/device") as old:
         hello(old, "pc1", "pc")

@@ -73,6 +73,22 @@ powershell -ExecutionPolicy Bypass -File deploy\install-pc.ps1 -Role lenovo -Mod
 While the PC is connected the Lenovo stays quiet. When the PC turns off, the Lenovo takes over within about
 10 seconds. Speech-to-text runs on its CPU (`small.en`).
 
+## Everything on the PC (local mode, while the VPS is down)
+
+The core runs on the PC too, the agent links to it directly (no SSH tunnel) and the HUD shows whether
+Jarvis is listening, what he heard and every error.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\run-local.ps1 -Install
+```
+
+- The first time it asks your Ollama and NVIDIA keys (hidden, saved only in `secrets.toml`).
+- `-Install` makes the core start at every logon (task "Jarvis Core"). Leave it off to start it only now.
+- HUD: http://127.0.0.1:8766 (opens by itself). Logs: `logs\core.log`, `logs\agent.log`.
+- The memory pack goes in `memory\memory-pack` (git-ignored).
+- `agent.toml` must say `url = "ws://127.0.0.1:8765/ws/device"` with no `[tunnel]`. The VPS settings are
+  kept in `agent.vps.toml`: copy that back over `agent.toml` to return to the server.
+
 ## Night-one check (Phase 1 done)
 
 1. "Hey Jarvis" wakes it 10 out of 10 times from the desk chair.
