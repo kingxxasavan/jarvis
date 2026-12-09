@@ -30,9 +30,20 @@ if ($agentToml -notmatch 'url = "ws://127\.0\.0\.1:8765/ws/device"' -or $agentTo
     exit 1
 }
 
-# 2. Keys. The AI keys are typed hidden and saved only in secrets.toml; skipped when already set.
+# 2. Keys. The brain needs at least one AI key: asked only when none is set (typed hidden, saved only in
+#    secrets.toml). To add the other one later: .venv\Scripts\python -m jarvis_core.setup_cli
 #    The agent's device key is copied into the core's secrets.toml without being shown.
-& $Py -m jarvis_core.setup_cli --secrets secrets.toml --settings settings.toml
+& $Py -c @"
+import sys
+from pathlib import Path
+from jarvis_shared.config import load_secrets
+p = Path('secrets.toml')
+s = load_secrets(p) if p.exists() else None
+sys.exit(0 if s and (s.ollama_api_key or s.nvidia_api_key) else 1)
+"@
+if ($LASTEXITCODE -ne 0) {
+    & $Py -m jarvis_core.setup_cli --secrets secrets.toml --settings settings.toml
+}
 & $Py -c @"
 from pathlib import Path
 from jarvis_agent.config import load_agent_config, load_agent_key
@@ -61,7 +72,7 @@ Start-Process -FilePath $PyW -ArgumentList @("-m", "jarvis_core", "--log-file", 
     -WorkingDirectory $Repo -WindowStyle Hidden
 Write-Host "Starting the core..."
 $health = $null
-for ($i = 0; $i -lt 60 -and $null -eq $health; $i++) {
+for ($i = 0; $i -lt 180 -and $null -eq $health; $i++) {  # a cold start (after a reboot) can take over a minute
     Start-Sleep -Seconds 1
     try { $health = Invoke-RestMethod $Health -TimeoutSec 2 } catch { }
 }
