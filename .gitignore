@@ -20,3 +20,4 @@ memory/savan-memory.md
 agent.ssh_key*
 # The VPS link settings, kept while Jarvis runs locally on the PC
 agent.vps.toml
+agent.local.toml
