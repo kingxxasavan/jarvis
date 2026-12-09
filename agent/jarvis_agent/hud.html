@@ -2,204 +2,380 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>JARVIS</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS</title>
+<!-- Fonts are a bonus: offline the local stacks below take over and the page looks the same shape. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@300;500;700&family=Manrope:wght@400;600&display=swap" rel="stylesheet">
 <style>
-  :root { --c:#3ee8ff; --c2:#0a84ff; --glow:rgba(62,232,255,.55); --dim:rgba(62,232,255,.16); --ink:#e6fbff; }
-  body.amber { --c:#ffb347; --c2:#ff6a00; --glow:rgba(255,170,60,.55); --dim:rgba(255,170,60,.16); --ink:#fff3e0; }
-  body.red   { --c:#ff4d5e; --c2:#ff1744; --glow:rgba(255,60,80,.6);  --dim:rgba(255,60,80,.18);  --ink:#ffe8ea; }
-  * { box-sizing:border-box; }
-  html, body { margin:0; height:100%; background:#000; overflow:hidden; color:var(--c);
-               font-family:'Rajdhani','Segoe UI',sans-serif; transition:color .4s; }
-  .mono { font-family:'Share Tech Mono',Consolas,monospace; }
-  .topbar { position:absolute; left:0; right:0; top:0; height:44px; display:flex; align-items:center;
-            justify-content:space-between; padding:0 20px; letter-spacing:.3em; font-size:13px;
-            border-bottom:1px solid var(--dim); z-index:5; text-transform:uppercase; }
-  .topbar b { color:var(--ink); text-shadow:0 0 10px var(--glow); }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--c);
-         box-shadow:0 0 10px var(--glow); margin-right:8px; }
-  .offline, .offline b { color:#ffb347; } .offline .dot { background:#ffb347; box-shadow:0 0 10px rgba(255,170,60,.6); }
-  .meter { width:90px; height:6px; border:1px solid var(--dim); display:inline-block; vertical-align:middle; margin-left:8px; }
-  .meter div { height:100%; width:0; background:var(--c); box-shadow:0 0 8px var(--glow); transition:width .08s; }
-  #stage { position:absolute; left:26%; right:26%; top:44px; bottom:0; }
-  canvas { position:absolute; inset:0; width:100%; height:100%; }
-  #label { position:absolute; left:0; right:0; bottom:9%; text-align:center; font-weight:700;
-           font-size:clamp(22px,3.4vw,44px); letter-spacing:.18em; color:var(--ink);
-           text-shadow:0 0 18px var(--glow); }
-  #sub { position:absolute; left:0; right:0; bottom:4.5%; text-align:center; font-size:12px;
-         letter-spacing:.25em; opacity:.6; text-transform:uppercase; }
-  .panel { position:absolute; top:64px; bottom:20px; width:25%; padding:12px 15px; overflow:hidden;
-           border:1px solid var(--dim); display:flex; flex-direction:column;
-           background:linear-gradient(180deg, rgba(14,24,30,.82), rgba(0,0,0,.82));
-           box-shadow:0 0 30px rgba(0,0,0,.6), inset 0 0 20px var(--dim); }
-  .panel::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; background:var(--c); box-shadow:0 0 14px var(--glow); }
-  #left { left:16px; } #right { right:16px; }
-  .panel h4 { margin:0 0 8px; font-size:11px; letter-spacing:.3em; font-weight:600; opacity:.85;
-              border-bottom:1px solid var(--dim); padding-bottom:6px; }
-  .scroll { flex:1; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--dim) transparent; }
-  .msg { margin:0 0 12px; padding:6px 10px; font-size:15px; line-height:1.3; color:var(--ink); border-left:2px solid var(--dim); }
-  .msg .who { display:block; font-size:10px; letter-spacing:.3em; color:var(--c); opacity:.8; margin-bottom:2px; }
-  .msg.you { border-left-color:var(--c); background:rgba(62,232,255,.06); }
-  .msg.jarvis { border-left-color:var(--c2); }
-  .note { margin:0 0 8px; padding:5px 8px; font-size:13px; line-height:1.25; color:var(--ink); border-left:2px solid var(--dim); word-break:break-word; }
-  .note .t { display:block; font-size:10.5px; opacity:.6; letter-spacing:.1em; }
-  .note.error { border-left-color:#ff4d5e; color:#ff9aa5; background:rgba(255,60,80,.08); }
-  .note.warning { border-left-color:#ffb347; color:#ffd596; }
-  .empty { opacity:.35; font-size:12px; letter-spacing:.2em; }
+/* Jarvis GUI (Dec 6 design): obsidian ground, glacier white body, ice teal light, ember red for alerts.
+   Full-screen WebGL particle body; glass panels left (conversation) and right (errors), nav along the bottom.
+   No WebGL: a static gradient replaces the picture and the panels keep working. */
+:root{color-scheme:dark;--bg:#04070a;--ink:#e6f2f2;--dim:#8fa9ad;--ice:#7fe8e4;--ember:#ff5a3c;--glass:rgba(8,20,24,.46);--line:rgba(127,232,228,.22);
+ --head:'Saira Condensed','Arial Narrow','Bahnschrift SemiCondensed','Segoe UI',sans-serif;
+ --body:Manrope,'Segoe UI',system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--body);overflow:hidden}
+body.nogl{background:radial-gradient(ellipse at 50% 42%,#0d3a3f 0%,#08191d 38%,#04070a 75%)}
+body.nogl.alert{background:radial-gradient(ellipse at 50% 42%,#4a1a10 0%,#1d0b08 38%,#04070a 75%)}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+body.nogl canvas#gl{display:none}
+.hud{position:fixed;inset:0;pointer-events:none;display:grid;grid-template-rows:auto 1fr auto auto;padding:clamp(12px,2.4vw,28px);gap:12px}
+.hud>*{pointer-events:auto}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.brand{font:700 clamp(30px,4vw,48px)/1.05 var(--head);letter-spacing:.02em}
+.brand small{display:block;font:400 14px/1.4 var(--body);color:var(--dim);letter-spacing:0}
+.status{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.pill{display:inline-flex;align-items:center;gap:8px;font:500 17px/1 var(--head);letter-spacing:.08em;padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--ice);box-shadow:0 0 10px var(--ice)}
+.pill.off{border-color:var(--ember);color:var(--ember)}
+.pill.off i{background:var(--ember);box-shadow:0 0 10px var(--ember)}
+.meter{width:84px;height:6px;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.meter div{height:100%;width:0;background:var(--ice);box-shadow:0 0 8px var(--ice);transition:width .08s}
+.clock{font:300 clamp(26px,3vw,36px)/1 var(--head);font-variant-numeric:tabular-nums;padding-left:6px}
+main{position:relative;min-height:0}
+.panel{position:absolute;top:0;width:min(400px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border:1px solid var(--line);border-radius:18px;padding:18px 20px;opacity:0;transition:opacity .5s,transform .7s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+.panel.l{left:0;transform:translateX(-24px)}
+.panel.r{right:0;transform:translateX(24px)}
+.panel.on{opacity:1;transform:none;pointer-events:auto}
+.panel h2{font:500 28px/1.05 var(--head);margin:0 0 10px;letter-spacing:.03em}
+.scroll{overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;min-height:0}
+.msg{margin:0 0 12px;padding:2px 0 2px 12px;border-left:2px solid var(--line);font-size:15px;line-height:1.4}
+.msg.you{border-left-color:var(--ice)}
+.msg .who{display:block;font:500 15px/1.3 var(--head);letter-spacing:.12em;color:var(--ice)}
+.msg.jarvis .who{color:var(--dim)}
+.note{margin:0 0 10px;padding:6px 10px;font-size:14px;line-height:1.35;border-left:2px solid var(--line);overflow-wrap:anywhere}
+.note .t{display:block;font:500 15px/1.3 var(--head);letter-spacing:.1em;color:var(--dim)}
+.note.error{border-left-color:var(--ember);color:#ffc2b5;background:rgba(255,90,60,.08)}
+.note.error .t{color:var(--ember)}
+.note.warning{border-left-color:#ffb347;color:#ffd596}
+.empty{color:var(--dim);font:400 14px var(--body);opacity:.7}
+#center{display:grid;justify-items:center;text-align:center;gap:2px;align-self:end;pointer-events:none}
+#label{font:700 clamp(24px,3.6vw,46px)/1.1 var(--head);letter-spacing:.18em;text-shadow:0 0 18px rgba(127,232,228,.45)}
+#sub{font:400 13px var(--body);letter-spacing:.12em;color:var(--dim);min-height:1.5em;max-width:60vw;overflow-wrap:anywhere}
+body.alert #label{text-shadow:0 0 18px rgba(255,90,60,.6)}
+nav{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;justify-self:center;background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:4px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+nav a{color:var(--dim);text-decoration:none;padding:10px 20px;min-height:44px;border-radius:999px;border:1px solid transparent;font:500 18px/1.3 var(--head);letter-spacing:.04em;transition:color .3s,border-color .3s,background .3s}
+nav a:hover,nav a:focus-visible{color:var(--ink);border-color:var(--line);outline:none}
+nav a.on{color:#031013;background:var(--ice)}
+nav a .n{display:inline-block;min-width:1.4em;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--ember);color:#1a0602;font-size:14px;text-align:center}
+nav a .n:empty{display:none}
+@media(max-width:760px){
+ .panel{top:auto;bottom:0;width:100%;max-height:100%;transform:translateY(24px)!important}
+ .panel.on{transform:none!important}
+ nav a{padding:10px 12px;font-size:16px}
+ #sub{max-width:90vw}
+}
+@media(prefers-reduced-motion:reduce){.panel{transition:opacity .3s}}
 </style>
 </head>
 <body>
-<div class="topbar">
-  <div id="srv" class="offline"><span class="dot"></span>SERVER <b id="srvtxt">OFFLINE</b></div>
-  <div><b>J.A.R.V.I.S</b></div>
-  <div>MIC<span class="meter"><div id="meter"></div></span> &nbsp; <span class="mono" id="clock">--:--:--</span></div>
+<canvas id="gl" aria-label="Animated particle body that reacts to Jarvis's state"></canvas>
+<div class="hud">
+ <header>
+  <div class="brand">Jarvis<small>personal assistant</small></div>
+  <div class="status">
+   <span class="pill off" id="srv"><i></i><span id="srvtxt">SERVER OFFLINE</span></span>
+   <span class="pill">MIC<span class="meter"><div id="meter"></div></span></span>
+   <span class="clock" id="clock">--:--</span>
+  </div>
+ </header>
+ <main>
+  <section class="panel l" id="pconv"><h2>Conversation</h2><div class="scroll" id="conv"><div class="empty">Nothing yet.</div></div></section>
+  <section class="panel r" id="perr"><h2>Errors &amp; notices</h2><div class="scroll" id="notes"><div class="empty">All clear.</div></div></section>
+ </main>
+ <div id="center"><div id="label">STARTING</div><div id="sub"></div></div>
+ <nav id="nav" aria-label="Views">
+  <a href="#core" data-v="core">Core</a>
+  <a href="#conversation" data-v="conversation">Conversation</a>
+  <a href="#errors" data-v="errors">Errors<span class="n" id="ecount"></span></a>
+  <a href="#all" data-v="all">Both</a>
+ </nav>
 </div>
-
-<div class="panel" id="left"><h4>CONVERSATION</h4><div class="scroll" id="conv"><div class="empty">NOTHING YET</div></div></div>
-<div id="stage"><canvas id="cv"></canvas><div id="label">STARTING</div><div id="sub"></div></div>
-<div class="panel" id="right"><h4>ERRORS &amp; NOTICES</h4><div class="scroll" id="notes"><div class="empty">ALL CLEAR</div></div></div>
-
 <script>
 (() => {
-  const $ = id => document.getElementById(id);
-  const st = { state: 'starting', connected: false, error: null, mic: 0, lastError: 0, ws: false };
-  let smoothMic = 0;
+'use strict';
+const $ = s => document.querySelector(s);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const st = { state: 'starting', connected: false, error: null, mic: 0, lastError: 0, ws: false, errCount: 0 };
+const LABELS = { starting:'STARTING', loading:'LOADING', waiting:'SAY "HEY JARVIS"', hearing:'LISTENING',
+                 thinking:'THINKING', speaking:'SPEAKING', stopped:'STOPPED' };
+let flash = 0;  // set to 1 on a live error, decays
 
-  const LABELS = { starting:'STARTING', loading:'STARTING', waiting:'SAY "HEY JARVIS"', hearing:'LISTENING',
-                   thinking:'THINKING', speaking:'SPEAKING', stopped:'STOPPED' };
+/* ---------- views (nav) ---------- */
+function view(v) {
+  if (!['core', 'conversation', 'errors', 'all'].includes(v)) v = 'all';
+  const narrow = matchMedia('(max-width:760px)').matches;
+  $('#pconv').classList.toggle('on', v === 'conversation' || v === 'all');
+  $('#perr').classList.toggle('on', v === 'errors' || (v === 'all' && !narrow));
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  if (v === 'errors') { st.errCount = 0; $('#ecount').textContent = ''; }
+}
+addEventListener('hashchange', () => view(location.hash.slice(1)));
+addEventListener('resize', () => view(location.hash.slice(1)));
+view(location.hash.slice(1));
 
-  function hhmm(iso) { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], {hour12:false}); }
+/* ---------- live data ---------- */
+function hhmm(iso) { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour12: false }); }
+function clearEmpty(box) { const e = box.querySelector('.empty'); if (e) e.remove(); }
 
-  function addConv(ev) {
-    const box = $('conv'); const empty = box.querySelector('.empty'); if (empty) empty.remove();
-    const who = ev.kind === 'heard' ? 'you' : 'jarvis';
-    const last = box.lastElementChild;
-    if (who === 'jarvis' && last && last.classList.contains('jarvis')) {  // chunks of one reply
-      last.querySelector('.txt').textContent += ' ' + ev.text;
-    } else {
-      const d = document.createElement('div'); d.className = 'msg ' + who;
-      const w = document.createElement('span'); w.className = 'who'; w.textContent = (who === 'you' ? 'YOU' : 'JARVIS') + ' · ' + hhmm(ev.t);
-      const t = document.createElement('span'); t.className = 'txt'; t.textContent = ev.text;
-      d.append(w, t); box.append(d);
-    }
-    while (box.children.length > 60) box.firstElementChild.remove();
-    box.scrollTop = box.scrollHeight;
+function addConv(ev) {
+  const box = $('#conv'); clearEmpty(box);
+  const who = ev.kind === 'heard' ? 'you' : 'jarvis';
+  const last = box.lastElementChild;
+  if (who === 'jarvis' && last && last.classList.contains('jarvis')) {  // chunks of one reply
+    last.querySelector('.txt').textContent += ' ' + ev.text;
+  } else {
+    const d = document.createElement('div'); d.className = 'msg ' + who;
+    const w = document.createElement('span'); w.className = 'who';
+    w.textContent = (who === 'you' ? 'YOU' : 'JARVIS') + ' · ' + hhmm(ev.t);
+    const t = document.createElement('span'); t.className = 'txt'; t.textContent = ev.text;
+    d.append(w, t); box.append(d);
   }
+  while (box.children.length > 60) box.firstElementChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
 
-  function addNote(ev, live) {
-    const box = $('notes'); const empty = box.querySelector('.empty'); if (empty) empty.remove();
-    const d = document.createElement('div'); d.className = 'note ' + ev.kind;
-    const t = document.createElement('span'); t.className = 't mono'; t.textContent = hhmm(ev.t) + ' · ' + ev.kind.toUpperCase();
-    d.append(t, document.createTextNode(ev.text));
-    box.prepend(d);  // newest on top
-    while (box.children.length > 100) box.lastElementChild.remove();
-    if (ev.kind === 'error' && live) st.lastError = Date.now();
+function addNote(ev, live) {
+  const box = $('#notes'); clearEmpty(box);
+  const d = document.createElement('div'); d.className = 'note ' + ev.kind;
+  const t = document.createElement('span'); t.className = 't'; t.textContent = hhmm(ev.t) + ' · ' + ev.kind.toUpperCase();
+  d.append(t, document.createTextNode(ev.text));
+  box.prepend(d);  // newest on top
+  while (box.children.length > 100) box.lastElementChild.remove();
+  if (live && (ev.kind === 'error' || ev.kind === 'warning') && !$('#perr').classList.contains('on')) {
+    st.errCount++; $('#ecount').textContent = st.errCount;  // unseen count on the Errors tab
   }
+  if (ev.kind === 'error' && live) { st.lastError = Date.now(); flash = 1; }
+}
 
-  function addEvent(ev, live) {
-    if (ev.kind === 'heard' || ev.kind === 'reply') addConv(ev);
-    else if (ev.kind !== 'info') addNote(ev, live);
+function addEvent(ev, live) {
+  if (ev.kind === 'heard' || ev.kind === 'reply') addConv(ev);
+  else if (ev.kind !== 'info') addNote(ev, live);
+}
+
+function setServer(s) {
+  st.connected = !!s.connected; st.error = s.error || null;
+  $('#srv').classList.toggle('off', !st.connected);
+  $('#srvtxt').textContent = st.connected ? 'SERVER ONLINE' : 'SERVER OFFLINE';
+}
+
+const booting = () => st.state === 'starting' || st.state === 'loading';
+const isOffline = () => !st.connected && !booting() && st.state !== 'stopped';
+const recentErr = () => Date.now() - st.lastError < 10000;
+
+function refresh() {
+  let label = LABELS[st.state] || String(st.state).toUpperCase();
+  if (isOffline() && st.state === 'waiting') label = 'SERVER OFFLINE';
+  $('#label').textContent = label;
+  $('#sub').textContent = !st.ws ? 'HUD LINK LOST · RECONNECTING' : (!st.connected && st.error ? st.error : '');
+  document.body.classList.toggle('alert', recentErr() || isOffline() || !st.ws);
+  $('#meter').style.width = Math.round(Math.min(1, st.mic) * 100) + '%';
+}
+
+function apply(m) {
+  if (m.type === 'snapshot') {
+    $('#conv').innerHTML = '<div class="empty">Nothing yet.</div>';
+    $('#notes').innerHTML = '<div class="empty">All clear.</div>';
+    st.state = m.state; st.mic = m.mic_level || 0; setServer(m.server || {});
+    (m.events || []).forEach(e => addEvent(e, false));  // history does not flash
+  } else if (m.type === 'event') addEvent(m.event, true);
+  else if (m.type === 'state') st.state = m.state;
+  else if (m.type === 'server') setServer(m.server || {});
+  else if (m.type === 'mic') st.mic = m.level;
+  refresh();
+}
+
+function connect() {
+  let ws;
+  try { ws = new WebSocket('ws://' + location.host + '/events'); } catch (e) { setTimeout(connect, 2000); return; }
+  ws.onopen = () => { st.ws = true; refresh(); };
+  ws.onmessage = e => { try { apply(JSON.parse(e.data)); } catch (_) {} };
+  ws.onclose = () => { st.ws = false; refresh(); setTimeout(connect, 2000); };  // reconnect every 2 s
+  ws.onerror = () => { try { ws.close(); } catch (_) {} };
+}
+
+/* clock, mic meter and status text run on timers so they work without WebGL too */
+const tick = () => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); };
+tick(); setInterval(tick, 10000);
+setInterval(refresh, 100);
+
+/* ---------- WebGL particle body ---------- */
+let gl = null;
+const cv = $('#gl');
+try { gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' }); } catch (e) { gl = null; }
+function noGL(why) { if (why) console.warn('WebGL off:', why); gl = null; document.body.classList.add('nogl'); }
+if (!gl) noGL('no WebGL2');
+
+const QUAL = [{ n: 60000, dpr: 1.25, steps: 24 }, { n: 24000, dpr: 1, steps: 12 }];
+let qi = 0;
+
+const VQ = `#version 300 es
+in vec2 p;void main(){gl_Position=vec4(p,0,1);}`;
+const BG = `#version 300 es
+precision highp float;out vec4 o;uniform vec2 R;uniform float T,L,B,Dm;uniform int S;uniform vec3 C;
+float h(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5);}
+float n(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fb(vec3 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*n(p);p=p*2.03+vec3(1.7,9.2,3.1);a*=.5;}return s;}
+void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;vec3 ro=vec3(0,0,-3.),rd=normalize(vec3(u,1.4));vec3 col=vec3(0);float t=0.;
+for(int i=0;i<64;i++){if(i>=S)break;vec3 q=ro+rd*t;float d=fb(q*.7+vec3(T*.03,0,T*.05));d=max(d-.48,0.)*(1.-smoothstep(1.,4.5,length(q.xy)));
+col+=d*mix(vec3(.05,.18,.2),C,.5)*.09*(1.+L*2.);t+=.18;}
+float r=length(u),a=atan(u.y,u.x);
+float ring=0.;for(int k=0;k<3;k++){float rr=.42+float(k)*.09;float w=smoothstep(.0025,0.,abs(r-rr));float tick=step(.5,fract((a+T*(.08-float(k)*.05)*(1.+L))*(24.+float(k)*24.)/6.2832));ring+=w*(.35+.65*tick)*(.4-float(k)*.1);}
+col+=C*ring*B*.8;
+col+=C*.025/(r*r*8.+.1)*(.6+L*2.)*B;
+o=vec4(col*Dm,1);}`;
+const PV = `#version 300 es
+in vec3 a0,a1;in float aR;
+uniform float G,T,L,B,A,D,Ry,Ex,Rp,Sw,Dm,E,F;out vec3 vc;out float va;
+void main(){vec3 p=mix(a0,a1,G);
+float k=1.+L*3.;p+=.025*k*vec3(sin(T*1.3+aR*40.+p.y*6.),cos(T*1.1+aR*31.+p.x*5.),sin(T*.9+aR*17.+p.z*7.));
+p*=Ex*(1.+Rp*.16*sin(length(p)*11.-T*6.5));
+float sa=Sw*(p.y*2.2+.5*sin(T*1.7));float cs=cos(sa),ss=sin(sa);p.xz=mat2(cs,-ss,ss,cs)*p.xz;
+vec3 dir=normalize(vec3(sin(aR*91.),cos(aR*57.),sin(aR*33.))+.001);p=mix(dir*(5.+aR*6.),p,B);
+float c=cos(Ry),s=sin(Ry);p.xz=mat2(c,-s,s,c)*p.xz;float c2=cos(.25),s2=sin(.25);p.yz=mat2(c2,-s2,s2,c2)*p.yz;
+float z=p.z+3.4;gl_Position=vec4(p.x*1.9/A,p.y*1.9,0.,z);
+gl_PointSize=clamp((1.3+aR*2.2)*D*3./z,1.,12.);
+vec3 base=mix(vec3(.5,.95,.92),vec3(.95,1.,1.),aR);if(aR>.985)base=vec3(1.,.4,.25);
+vc=mix(base,vec3(1.,.36,.22),E*.85);
+va=(.35+.65*fract(aR*13.))*smoothstep(0.,1.,B)*(.55+L*.6+F*.9)*Dm;}`;
+const PF = `#version 300 es
+precision mediump float;in vec3 vc;in float va;out vec4 o;void main(){vec2 d=gl_PointCoord-.5;float r=dot(d,d)*4.;if(r>1.)discard;o=vec4(vc*va*pow(1.-r,2.),1);}`;
+const POST = `#version 300 es
+precision highp float;out vec4 o;uniform sampler2D X;uniform vec2 R;uniform float T,G,F;
+vec3 tx(vec2 u){return texture(X,u).rgb;}
+void main(){vec2 u=gl_FragCoord.xy/R,c=u-.5;float ca=(.0035+F*.004)*length(c)*2.;
+vec3 col=vec3(tx(u+c*ca).r,tx(u).g,tx(u-c*ca).b);vec3 bl=vec3(0);
+for(int i=0;i<16;i++){float a=float(i)*.3927;for(int j=1;j<=3;j++){vec2 o2=vec2(cos(a),sin(a))*float(j)*G/R;vec3 s=tx(u+o2);bl+=max(s-.12,0.)/float(j);}}
+col+=bl*.07;col*=1.-dot(c,c)*1.1;col+=(fract(sin(dot(gl_FragCoord.xy+T,vec2(12.9898,78.233)))*43758.5)-.5)*.035;
+col*=.94+.06*sin(gl_FragCoord.y*1.6);col=1.-exp(-col*1.6);o=vec4(pow(col,vec3(.92)),1);}`;
+
+function prog(v, f) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
   }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  p.u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); p.u[a.name] = gl.getUniformLocation(p, a.name); }
+  return p;
+}
 
-  function setServer(s) {
-    st.connected = !!s.connected; st.error = s.error || null;
-    $('srv').className = st.connected ? '' : 'offline';
-    $('srvtxt').textContent = st.connected ? 'ONLINE' : 'OFFLINE';
+/* two shapes the body morphs between: the core sphere (all states but thinking) and gyroscope rings (thinking) */
+function shapes(N) {
+  const S0 = new Float32Array(N * 3), S1 = new Float32Array(N * 3), r = new Float32Array(N);
+  const g = Math.PI * (3 - Math.sqrt(5)), R = Math.random;
+  for (let i = 0, k = 0; i < N; i++, k += 3) {
+    r[i] = R(); let x, y, z;
+    if (i % 5 === 0) { const t = R() * 6.283, rr = 1.35 + R() * .06; x = Math.cos(t) * rr; y = (R() - .5) * .03; z = Math.sin(t) * rr; }
+    else { y = 1 - (i / (N - 1)) * 2; const rad = Math.sqrt(1 - y * y), t = g * i, s = i % 7 === 0 ? Math.cbrt(R()) : 1; x = Math.cos(t) * rad * s; z = Math.sin(t) * rad * s; y *= s; }
+    S0[k] = x; S0[k + 1] = y; S0[k + 2] = z;
+    const ring = i % 4, a = R() * 6.283, rr = 1.25 - ring * .22, px = Math.cos(a) * rr, py = Math.sin(a) * rr, pz = (R() - .5) * .03, tilt = ring * .8;
+    const cy = Math.cos(tilt), sy = Math.sin(tilt);
+    x = px; y = py * cy - pz * sy; z = py * sy + pz * cy;
+    if (ring === 3 && R() < .5) { x *= .3; y *= .3; z *= .3; }
+    S1[k] = x; S1[k + 1] = y; S1[k + 2] = z;
   }
+  return { S0, S1, r };
+}
 
-  function refresh() {
-    const booting = st.state === 'starting' || st.state === 'loading';
-    const offline = !st.connected && !booting;
-    let label = LABELS[st.state] || st.state.toUpperCase();
-    if (offline && st.state === 'waiting') label = 'SERVER OFFLINE';
-    $('label').textContent = label;
-    $('sub').textContent = !st.ws ? 'HUD LINK LOST · RECONNECTING' : (offline && st.error ? st.error : '');
-    const recentErr = Date.now() - st.lastError < 10000;
-    const cls = recentErr ? 'red' : (offline || !st.ws ? 'amber' : '');
-    if (document.body.className !== cls) document.body.className = cls;
+let P, BGp, POSTp, vao, quad, fbo, tex, N = 0, W = 0, H = 0, dpr = 1, steps = 24;
+function build() {
+  const q = QUAL[qi]; N = q.n; dpr = Math.min(devicePixelRatio || 1, q.dpr); steps = q.steps;
+  const { S0, S1, r } = shapes(N);
+  if (vao) gl.deleteVertexArray(vao);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  for (const [nm, data, size] of [['a0', S0, 3], ['a1', S1, 3], ['aR', r, 1]]) {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    const l = gl.getAttribLocation(P, nm); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0);
   }
+  gl.bindVertexArray(null); resize(true);
+}
+function resize(force) {
+  const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (!force && w === W && h === H) return;
+  W = cv.width = w; H = cv.height = h;
+  if (tex) gl.deleteTexture(tex);
+  tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  if (!fbo) fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
 
-  function apply(m) {
-    if (m.type === 'snapshot') {
-      $('conv').innerHTML = '<div class="empty">NOTHING YET</div>'; $('notes').innerHTML = '<div class="empty">ALL CLEAR</div>';
-      st.state = m.state; st.mic = m.mic_level || 0; setServer(m.server);
-      (m.events || []).forEach(e => addEvent(e, false));  // history does not tint the rings
-    } else if (m.type === 'event') addEvent(m.event, true);
-    else if (m.type === 'state') st.state = m.state;
-    else if (m.type === 'server') setServer(m.server);
-    else if (m.type === 'mic') st.mic = m.level;
-    refresh();
-  }
+/* smoothed look parameters, driven by state */
+const sm = { G: 0, Ex: 1, Rp: 0, Sw: 0, Dm: 1, E: 0, L: .05, spin: .08, mic: 0 };
+let lastT = 0, rotY = 0, slow = 0;
+const bootT = performance.now();
+const ICE = [.5, .95, .92], EMB = [1, .36, .22], colv = [.5, .95, .92];
+const ease = (cur, target, dt, rate) => cur + (target - cur) * (1 - Math.exp(-dt * rate));
 
-  function connect() {
-    let ws;
-    try { ws = new WebSocket('ws://' + location.host + '/events'); } catch (e) { setTimeout(connect, 2000); return; }
-    ws.onopen = () => { st.ws = true; refresh(); };
-    ws.onmessage = e => { try { apply(JSON.parse(e.data)); } catch (_) {} };
-    ws.onclose = () => { st.ws = false; refresh(); setTimeout(connect, 2000); };
-    ws.onerror = () => { try { ws.close(); } catch (_) {} };
-  }
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!gl) return;
+  const t = now / 1000, dt = Math.min(.1, (now - (lastT || now)) / 1000);
+  const rawDt = (now - (lastT || now)); lastT = now;
+  const s = st.state, off = isOffline() || !st.ws, err = recentErr();
+  sm.mic = ease(sm.mic, st.mic, dt, 14);
+  const hear = s === 'hearing', think = s === 'thinking', speak = s === 'speaking';
+  // waiting: calm and slow. hearing: expands and pulses with the mic. thinking: swirls fast. speaking: ripples outward.
+  const tL = hear ? .15 + sm.mic * 1.1 : think ? .55 : speak ? .45 + .2 * Math.sin(t * 7) : (s === 'waiting' ? .05 : .15);
+  sm.L = ease(sm.L, Math.max(0, tL), dt, 9);
+  sm.G = ease(sm.G, think ? 1 : 0, dt, reduce ? 12 : 2.7);
+  sm.Ex = ease(sm.Ex, hear ? 1 + sm.mic * .4 : 1, dt, 10);
+  sm.Rp = ease(sm.Rp, speak ? 1 : 0, dt, 4);
+  sm.Sw = ease(sm.Sw, think ? 1 : 0, dt, 2);
+  sm.spin = ease(sm.spin, think ? .9 : hear ? .22 : speak ? .25 : .06, dt, 2);
+  sm.Dm = ease(sm.Dm, s === 'stopped' ? .35 : off ? .5 : 1, dt, 2.5);   // offline: dim ...
+  sm.E = ease(sm.E, err ? 1 : off ? .75 : 0, dt, 3);                     // ... with an ember tint; an error flashes it
+  flash = Math.max(0, flash - dt / 1.6);
+  const F = flash * flash;
+  const tgt = sm.E > .05 ? EMB : ICE;
+  for (let i = 0; i < 3; i++) colv[i] = ease(colv[i], tgt[i], dt, 3);
+  rotY += dt * (reduce ? .03 : sm.spin);
+  const boot = 1 - Math.pow(1 - Math.min(1, (now - bootT) / 2200), 3);
 
-  // ---- rings ----
-  const cv = $('cv'), ctx = cv.getContext('2d');
-  let W = 0, H = 0;
-  function resize() { const dpr = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
-    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
-  window.addEventListener('resize', resize); resize();
+  // drop to the light quality once if the card cannot hold about 35 fps
+  slow = rawDt > 29 ? slow + dt : Math.max(0, slow - dt);
+  if (slow > 3 && qi === 0 && now - bootT > 4000) { qi = 1; slow = 0; try { build(); } catch (e) { noGL(e); return; } }
 
-  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
-  function draw(ts) {
-    const t = ts / 1000;
-    ctx.clearRect(0, 0, W, H);
-    const cx = W / 2, cy = H * 0.42, R = Math.min(W, H) * 0.34;
-    const col = css('--c'), glow = css('--glow');
-    const s = st.state;
-    smoothMic += (st.mic - smoothMic) * 0.25;
-    const energy = s === 'hearing' ? 0.55 + smoothMic * 0.45 : s === 'speaking' ? 0.9 : s === 'thinking' ? 0.8 : 0.3;
-    const pulse = s === 'hearing' ? 1 + smoothMic * 0.18 : s === 'speaking' ? 1 + 0.04 * Math.sin(t * 9) : 1 + 0.015 * Math.sin(t * 1.2);
-    ctx.lineCap = 'round'; ctx.strokeStyle = col; ctx.shadowColor = glow; ctx.shadowBlur = 8 + 18 * energy;
+  try {
+    resize();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
+    gl.useProgram(BGp); gl.bindVertexArray(quad);
+    gl.uniform2f(BGp.u.R, W, H); gl.uniform1f(BGp.u.T, t); gl.uniform1f(BGp.u.L, sm.L); gl.uniform1f(BGp.u.B, boot);
+    gl.uniform1f(BGp.u.Dm, sm.Dm); gl.uniform1i(BGp.u.S, steps); gl.uniform3fv(BGp.u.C, colv); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(P); gl.bindVertexArray(vao);
+    const u = P.u;
+    gl.uniform1f(u.G, sm.G); gl.uniform1f(u.T, t); gl.uniform1f(u.L, sm.L); gl.uniform1f(u.B, boot); gl.uniform1f(u.A, W / H);
+    gl.uniform1f(u.D, dpr); gl.uniform1f(u.Ry, rotY); gl.uniform1f(u.Ex, sm.Ex); gl.uniform1f(u.Rp, sm.Rp); gl.uniform1f(u.Sw, sm.Sw);
+    gl.uniform1f(u.Dm, sm.Dm); gl.uniform1f(u.E, sm.E); gl.uniform1f(u.F, F);
+    gl.drawArrays(gl.POINTS, 0, N); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.useProgram(POSTp); gl.bindVertexArray(quad);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(POSTp.u.X, 0); gl.uniform2f(POSTp.u.R, W, H); gl.uniform1f(POSTp.u.T, t % 100); gl.uniform1f(POSTp.u.G, 6 * dpr); gl.uniform1f(POSTp.u.F, F);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  } catch (e) { noGL(e); }
+}
 
-    ctx.globalAlpha = 0.25 + 0.5 * energy; ctx.lineWidth = 1.5;
-    const spin = s === 'waiting' ? 0.06 : 0.2;
-    for (let i = 0; i < 72; i++) {
-      const a = i / 72 * Math.PI * 2 + t * spin, r1 = R * 1.18 * pulse, r2 = r1 + (i % 6 ? 5 : 11);
-      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); ctx.stroke();
-    }
-    for (let k = 0; k < 3; k++) {
-      const r = R * (0.62 + k * 0.2) * pulse;
-      ctx.globalAlpha = (0.25 + 0.65 * energy) * (1 - k * 0.15); ctx.lineWidth = 2 - k * 0.4;
-      ctx.beginPath();
-      if (s === 'thinking') {  // spinning arcs
-        const dir = k % 2 ? -1 : 1, a0 = t * (1.6 + k * 0.7) * dir;
-        for (let j = 0; j < 3; j++) { const a = a0 + j * Math.PI * 2 / 3; ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.arc(cx, cy, r, a, a + 0.9); }
-      } else if (s === 'speaking') {  // ripple
-        for (let a = 0; a <= Math.PI * 2 + 0.05; a += 0.04) {
-          const rr = r + Math.sin(a * (5 + k * 2) + t * (6 + k)) * (4 + 5 * Math.sin(t * 3.1 + k) ** 2);
-          const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr; a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-        }
-      } else if (s === 'hearing') {
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      } else {  // dim, slowly turning dashes
-        ctx.setLineDash([r * 0.5, r * 0.18]); ctx.lineDashOffset = -t * (6 + k * 4) * (k % 2 ? -1 : 1); ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      }
-      ctx.stroke(); ctx.setLineDash([]);
-    }
-    const cr = R * 0.22 * pulse * (s === 'hearing' ? 1 + smoothMic * 0.6 : 1);
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 2.2);
-    g.addColorStop(0, col); g.addColorStop(0.35, glow); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.35 + 0.65 * energy; ctx.shadowBlur = 30; ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(cx, cy, cr * 2.2, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
-    requestAnimationFrame(draw);
-  }
-
-  setInterval(() => {
-    $('clock').textContent = new Date().toLocaleTimeString([], {hour12:false});
-    $('meter').style.width = Math.round(Math.min(1, st.mic) * 100) + '%';
-    refresh();
-  }, 100);
-  requestAnimationFrame(draw);
-  connect();
+if (gl) {
+  try {
+    P = prog(PV, PF); BGp = prog(VQ, BG); POSTp = prog(VQ, POST);
+    quad = gl.createVertexArray(); gl.bindVertexArray(quad);
+    const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    for (const pr of [BGp, POSTp]) { const l = gl.getAttribLocation(pr, 'p'); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); } }
+    build();
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); noGL('context lost'); });
+  } catch (e) { noGL(e); }
+}
+requestAnimationFrame(frame);
+connect();
 })();
 </script>
 </body>

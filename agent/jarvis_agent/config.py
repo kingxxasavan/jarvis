@@ -37,12 +37,18 @@ class HudSettings(BaseModel):
     port: int = 8766
 
 
+class TraySettings(BaseModel):
+    """The notification-area icon (open, restart, exit)."""
+    enabled: bool = True
+
+
 class AgentConfig(BaseModel):
     link: LinkSettings
     tunnel: TunnelSettings | None = None
     listen: ListenSettings = Field(default_factory=ListenSettings)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     hud: HudSettings = Field(default_factory=HudSettings)
+    tray: TraySettings = Field(default_factory=TraySettings)
 
 
 def load_agent_config(path: Path) -> AgentConfig:

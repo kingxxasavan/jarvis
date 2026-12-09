@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import statistics
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from pathlib import Path
 from jarvis_agent.config import AgentConfig, load_agent_config, load_agent_key
 from jarvis_agent.hud import HudLogHandler, StatusHub, serve_hud
 from jarvis_agent.link import Link
+from jarvis_agent.tray import start_tray
 from jarvis_agent.tunnel import Tunnel
 from jarvis_shared.config import ConfigError
 
@@ -126,6 +128,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--fetch-models", action="store_true", help="download the wake word models")
     p.add_argument("--check", action="store_true", help="load the voice models, say a line, exit")
     p.add_argument("--hud-open", action="store_true", help="open the status page in an app window")
+    p.add_argument("--no-tray", action="store_true", help="no notification-area icon")
     p.add_argument("--log-file", type=Path, help="write all output here instead of the console")
     return p
 
@@ -138,6 +141,15 @@ def open_hud(port: int) -> None:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         webbrowser.open(url)
+
+
+_restart_requested = False
+
+
+def respawn() -> None:
+    """Start the same command line again (the old process has already shut down cleanly)."""
+    subprocess.Popen(list(sys.orig_argv), cwd=os.getcwd(), close_fds=True,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
 
 
 async def _poll_link(link: Link, hub: StatusHub) -> None:
@@ -195,6 +207,21 @@ async def _amain(args: argparse.Namespace) -> None:
         if hud_server is not None and args.hud_open:
             open_hud(cfg.hud.port)
 
+    main_task = asyncio.current_task()
+    loop_ = asyncio.get_running_loop()
+
+    def stop_from_tray(restart: bool) -> None:
+        global _restart_requested
+        _restart_requested = _restart_requested or restart
+        loop_.call_soon_threadsafe(main_task.cancel)  # same clean path as Ctrl+C
+
+    tray = None
+    if not args.no_tray:
+        tray = start_tray(
+            enabled=cfg.tray.enabled, port=cfg.hud.port, hub=hub,
+            on_open=lambda: open_hud(cfg.hud.port),
+            on_restart=lambda: stop_from_tray(True), on_exit=lambda: stop_from_tray(False))
+
     def on_notice(text: str) -> None:
         print(f"[notice] {text}", flush=True)
         hub.add_event("notice", text)
@@ -235,6 +262,8 @@ async def _amain(args: argparse.Namespace) -> None:
             await voice_loop.run(frames)
     finally:
         hub.set_state("stopped")
+        if tray is not None:
+            tray.stop()
         poll_task.cancel()
         await asyncio.gather(poll_task, return_exceptions=True)
         if mic is not None:
@@ -268,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         print(exc.spoken, file=sys.stderr)
         print(str(exc), file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):  # Ctrl+C, or Exit/Restart from the tray
         pass
     except Exception:  # under the logon task this file is the only trace
         print("Jarvis agent stopped on an error:", file=sys.stderr)
@@ -278,6 +307,11 @@ def main(argv: list[str] | None = None) -> int:
         if stream is not None:
             sys.stdout, sys.stderr = saved
             stream.close()
+    if _restart_requested:
+        try:
+            respawn()
+        except OSError:
+            return 1
     return 0
 
 

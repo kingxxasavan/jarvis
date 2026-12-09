@@ -232,3 +232,18 @@ def test_hud_open_flag_and_opener(monkeypatch):
     monkeypatch.setattr(m.webbrowser, "open", opened.append)
     m.open_hud(8766)
     assert opened == ["http://127.0.0.1:8766"]
+
+
+def test_page_works_offline_and_keeps_its_contract():
+    import re
+    from jarvis_agent.hud import HTML_PATH
+    html = HTML_PATH.read_text(encoding="utf-8")
+    assert "<script src" not in html and "cdn" not in html.lower()
+    # only the optional Google Fonts link may reach the network
+    urls = set(re.findall(r"https?://[^\s\"'<>)]+", html))
+    assert {u for u in urls if "fonts.g" not in u} == set()
+    for needle in ("/events", "setTimeout(connect, 2000)", "snapshot", "webgl2", "nogl",
+                   "Saira Condensed", "'Segoe UI'", "hearing", "thinking", "speaking"):
+        assert needle in html
+    for href in re.findall(r'<a href="#(\w+)"', html):
+        assert f'data-v="{href}"' in html
