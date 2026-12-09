@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 from jarvis_agent import tray as T
 from jarvis_agent.config import AgentConfig
 from jarvis_agent.hud import StatusHub
@@ -113,3 +115,19 @@ def test_restart_spawns_original_command(monkeypatch):
     monkeypatch.setattr(m.sys, "orig_argv", ["python", "-m", "jarvis_agent", "--role", "pc"])
     m.respawn()
     assert spawned == [["python", "-m", "jarvis_agent", "--role", "pc"]]
+
+
+def test_real_pystray_menu_accepts_the_actions_and_calls_them():
+    """pystray rejects an action with more than two parameters (a lambda with fn=fn has three)."""
+    pytest.importorskip("pystray")
+    from jarvis_agent.tray import _pystray_menu
+
+    called = []
+    menu = _pystray_menu([("Open Jarvis", lambda: called.append("open"), True),
+                          ("Exit Jarvis", lambda: called.append("exit"), False)])
+    items = list(menu.items)
+    assert [i.text for i in items] == ["Open Jarvis", "Exit Jarvis"]
+    assert items[0].default and not items[1].default
+    for item in items:
+        item(None)  # pystray calls action(icon, item)
+    assert called == ["open", "exit"]

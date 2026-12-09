@@ -27,12 +27,24 @@ def build_icon(size: int = 64):
     return img
 
 
+def _action(fn: Callable[[], None]) -> Callable[[Any, Any], None]:
+    # pystray counts the action's parameters and refuses more than two, so no fn=fn default here.
+    def action(_icon: Any, _item: Any) -> None:
+        fn()
+    return action
+
+
+def _pystray_menu(items):
+    import pystray
+
+    return pystray.Menu(*[pystray.MenuItem(text, _action(fn), default=default)
+                          for text, fn, default in items])
+
+
 def _pystray_icon(name, image, title, items):
     import pystray
 
-    menu = pystray.Menu(*[pystray.MenuItem(text, lambda _i, _m, fn=fn: fn(), default=default)
-                          for text, fn, default in items])
-    return pystray.Icon(name, image, title, menu)
+    return pystray.Icon(name, image, title, _pystray_menu(items))
 
 
 class Tray:
